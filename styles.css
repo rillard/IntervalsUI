@@ -890,3 +890,64 @@ body { background: var(--calendar-canvas); }
 @media (max-width: 600px) {
   .week-row .summary-trend-heading, .week-row .summary-trend-heading b { font-size: 10px; }
 }
+
+/* Intervals.icu day and week notes */
+[data-color="yellow"] { --note-accent: #bb850c; --note-paper: #fff7da; }
+[data-color="orange"] { --note-accent: #cd6825; --note-paper: #fff0e2; }
+[data-color="green"] { --note-accent: #32825d; --note-paper: #e6f6ed; }
+[data-color="blue"] { --note-accent: #437dc2; --note-paper: #eaf3ff; }
+[data-color="purple"] { --note-accent: #8356b7; --note-paper: #f3edfd; }
+[data-color="red"] { --note-accent: #c64b59; --note-paper: #fdebed; }
+.note-card {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  padding: 7px 8px;
+  border: 0;
+  border-left: 3px solid var(--note-accent);
+  border-radius: 6px;
+  text-align: left;
+  background: var(--note-paper);
+  color: #273647;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.note-card:hover { box-shadow: inset 0 0 0 1px var(--note-accent); }
+.note-card span { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.note-card strong, .note-card small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 11px; line-height: 1.35; }
+.note-card small { font-size: 10px; white-space: pre-line; }
+.summary-card .note-card { margin-bottom: 10px; }
+.note-dialog { max-height: calc(100dvh - 24px); overflow: auto; }
+#note-form { padding: 18px 22px 0; }
+#note-date { margin: 0 0 18px; font-size: 12px; color: var(--muted); }
+#note-form .builder-field, .note-colors { margin: 12px 0 0; font-size: 12px; font-weight: 700; }
+#note-form textarea { font-family: inherit; }
+.note-colors { border: 0; padding: 0; min-width: 0; }
+.note-colors legend { padding: 0; }
+#note-swatches { display: flex; gap: 10px; flex-wrap: wrap; padding: 8px 0 0; }
+#note-swatches input {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border: 3px solid white;
+  border-radius: 50%;
+  background: var(--note-accent);
+  cursor: pointer;
+}
+#note-swatches input:checked { box-shadow: 0 0 0 2px #273647; }
+#note-swatches input:focus-visible { outline: 2px solid #2448e8; outline-offset: 4px; }
+#note-message { font-size: 12px; margin-top: 10px; }
+#note-form .builder-actions { margin: 0 -22px; padding: 12px 22px; }
+#note-delete { margin-right: auto; border: 1px solid #efd1cf; color: #a4433e; background: white; }
+#note-delete:hover { background: #fff5f4; }
+@media (max-width: 600px) {
+  .week-days > .day-cell:nth-child(-n+3) .day-menu-popover { left: 0; right: auto; }
+  .workout-list .note-card { gap: 2px; padding: 4px 2px; border-width: 2px; border-radius: 4px; }
+  .workout-list .note-card span { font-size: 7px; }
+  .workout-list .note-card strong { font-size: 9px; }
+  .workout-list .note-card small { display: none; }
+  #note-form .builder-field input, #note-form .builder-field textarea { font-size: 16px; }
+  #note-form .builder-actions button { padding: 0 9px; }
+}

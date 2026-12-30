@@ -16,10 +16,14 @@ const submitButton = document.querySelector('#dialog-submit');
 const submitLabel = document.querySelector('#submit-label');
 const workoutDialog = document.querySelector('#workout-dialog');
 const workoutDialogContent = document.querySelector('#workout-dialog-content');
+const noteDialog = document.querySelector('#note-dialog');
+const noteForm = document.querySelector('#note-form');
+const noteColors = ['yellow', 'orange', 'green', 'blue', 'purple', 'red'];
 
 const now = new Date();
 let visibleMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 let events = [];
+let notes = [];
 let wellnessByDate = new Map();
 let localWorkouts = readLocalWorkouts();
 let viewMode = 'month';
@@ -579,6 +583,7 @@ function summaryMarkup(week, weekEvents) {
     return value == null ? '—' : Math.round(value);
   };
   return `<aside class="summary-card" aria-label="Weekly training summary">
+    ${noteCards(dateKey(week[0]), true)}
     <div class="summary-stats">
       <div class="summary-stat"><span>Fitness</span><strong>${display(ctl)}<small>CTL</small></strong></div>
       <div class="summary-stat"><span>Fatigue</span><strong>${display(atl)}<small>ATL</small></strong></div>
@@ -632,6 +637,21 @@ function workoutMarkup(event, index) {
   </button>${canDelete ? `<button class="calendar-delete" type="button" data-calendar-delete="${index}" aria-label="Delete ${escapeHTML(name)}" title="Delete workout or activity">×</button>` : ''}</div>`;
 }
 
+function noteCards(key, weekly) {
+  return notes.map((note, index) => {
+    if (Boolean(note.for_week) !== weekly) return '';
+    const date = parseLocalDate(note.start_date_local);
+    if (!date || dateKey(weekly ? mondayOf(date) : date) !== key) return '';
+    const color = noteColors.includes(note.color) ? note.color : 'yellow';
+    const title = note.name || note.description || 'Untitled note';
+    return `<button type="button" class="note-card" data-note-index="${index}" data-color="${color}">
+      <span>${weekly ? 'Week note' : 'Note'}</span>
+      <strong>${escapeHTML(title)}</strong>
+      ${note.name && note.description ? `<small>${escapeHTML(note.description)}</small>` : ''}
+    </button>`;
+  }).join('');
+}
+
 function renderCalendar() {
   monthTitle.textContent = formatMonth(visibleMonth);
   const weeks = getVisibleWeeks();
@@ -666,13 +686,14 @@ function renderCalendar() {
       return `<section class="day-cell${outsideMonth ? ' outside-month' : ''}${isToday ? ' is-today' : ''}" role="gridcell" data-day-key="${key}" aria-label="${escapeHTML(new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(date))}">
         <div class="day-head"><span class="day-number">${date.getDate()}${displayMonth ? `<span class="day-label-month">${new Intl.DateTimeFormat(undefined, { month: 'short' }).format(date)}</span>` : ''}</span><button type="button" class="day-menu-button" data-day-menu aria-label="Actions for ${escapeHTML(new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' }).format(date))}" aria-haspopup="menu" aria-expanded="false"><span class="day-menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button><div class="day-menu-popover" role="menu" hidden>
           <button type="button" role="menuitem" data-day-action="add" data-day-key="${key}">Add workout</button>
+          <button type="button" role="menuitem" data-day-action="note" data-day-key="${key}">Add note</button>
           <button type="button" role="menuitem" data-day-action="copy" data-day-key="${key}"${dayWorkoutEvents.length ? '' : ' disabled'}>Copy</button>
           <button type="button" role="menuitem" data-day-action="cut" data-day-key="${key}"${dayWorkoutEvents.length ? '' : ' disabled'}>Cut</button>
           ${calendarClipboard?.length ? `<button type="button" role="menuitem" data-day-action="paste" data-day-key="${key}">Paste ${calendarClipboard.length} workout${calendarClipboard.length === 1 ? '' : 's'}</button>` : ''}
           <span class="day-menu-separator" role="separator"></span>
           <button type="button" role="menuitem" class="day-menu-delete" data-day-action="delete" data-day-key="${key}"${dayDeleteCount ? '' : ' disabled'}>Delete day</button>
         </div></div>
-        <div class="workout-list">${cards}${wellnessMarkup(wellness)}<button class="add-workout" type="button" data-add-workout="${key}" aria-label="Create workout on ${escapeHTML(new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' }).format(date))}" title="Create workout"><span aria-hidden="true">＋</span></button></div>
+        <div class="workout-list">${noteCards(key, false)}${cards}${wellnessMarkup(wellness)}<button class="add-workout" type="button" data-add-workout="${key}" aria-label="Create workout on ${escapeHTML(new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' }).format(date))}" title="Create workout"><span aria-hidden="true">＋</span></button></div>
       </section>`;
     }).join('');
     const weekStart = week[0];
@@ -684,6 +705,7 @@ function renderCalendar() {
       <div class="week-number" data-week-start="${dateKey(weekStart)}">
         <button type="button" class="week-menu-button" data-week-menu aria-label="Actions for week ${weekNumber}" title="Week ${weekNumber} actions" aria-haspopup="menu" aria-expanded="false">${weekNumber}</button>
         <div class="day-menu-popover" role="menu" aria-label="Week ${weekNumber}" hidden>
+          <button type="button" role="menuitem" data-week-action="note">Add week note</button>
           <button type="button" role="menuitem" data-week-action="copy"${hasPlans ? '' : ' disabled'}>Copy week</button>
           <button type="button" role="menuitem" data-week-action="paste"${weekClipboard ? '' : ' disabled'}>Paste week${weekClipboard ? ` · ${workoutCount(weekClipboard.length)}` : ''}</button>
           <span class="day-menu-separator" role="separator"></span>
@@ -697,13 +719,14 @@ function renderCalendar() {
 }
 
 function setConnectionState(connected, label = '') {
+  const synced = events.length + notes.length;
   document.querySelector('#connection-dot').classList.toggle('connected', connected);
   document.querySelector('#connection-label').textContent = connected ? 'Connected' : 'Connect Intervals.icu';
   syncStatus.classList.toggle('connected', connected);
   document.querySelector('#calendar-footnote').textContent = connected
-    ? events.length || localWorkouts.length
-      ? `Showing ${events.length} synced entr${events.length === 1 ? 'y' : 'ies'}${localWorkouts.length ? ` · ${localWorkouts.length} local plan${localWorkouts.length === 1 ? '' : 's'}` : ''} · Intervals.icu`
-      : 'Connected to Intervals.icu · No workouts or activities returned for these dates'
+    ? synced || localWorkouts.length
+      ? `Showing ${synced} synced entr${synced === 1 ? 'y' : 'ies'}${localWorkouts.length ? ` · ${localWorkouts.length} local plan${localWorkouts.length === 1 ? '' : 's'}` : ''} · Intervals.icu`
+      : 'Connected to Intervals.icu · No calendar entries returned for these dates'
     : localWorkouts.length
       ? `Sample calendar · ${localWorkouts.length} local plan${localWorkouts.length === 1 ? '' : 's'} saved in this browser`
       : 'Sample workouts · Connect Intervals.icu to load your calendar';
@@ -736,12 +759,10 @@ async function loadCalendar(credentials, { openOnError = false } = {}) {
   const oldest = dateKey(weeks[0][0]);
   const newest = dateKey(weeks[weeks.length - 1][6]);
   const athlete = encodeURIComponent(credentials.athleteId || '0');
-  const eventQuery = new URLSearchParams({ oldest, newest, category: 'WORKOUT' });
-  const activityQuery = new URLSearchParams({ oldest, newest });
-  const wellnessQuery = new URLSearchParams({ oldest, newest });
-  const eventsUrl = `${API_BASE}/athlete/${athlete}/events?${eventQuery}`;
-  const activitiesUrl = `${API_BASE}/athlete/${athlete}/activities?${activityQuery}`;
-  const wellnessUrl = `${API_BASE}/athlete/${athlete}/wellness?${wellnessQuery}`;
+  const range = new URLSearchParams({ oldest, newest });
+  const eventsUrl = `${API_BASE}/athlete/${athlete}/events?${range}`;
+  const activitiesUrl = `${API_BASE}/athlete/${athlete}/activities?${range}`;
+  const wellnessUrl = `${API_BASE}/athlete/${athlete}/wellness?${range}`;
   setLoading(true);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 20000);
@@ -767,14 +788,16 @@ async function loadCalendar(credentials, { openOnError = false } = {}) {
       if (!Array.isArray(payload)) throw new Error('The API response was not a list of calendar entries.');
       return payload;
     };
-    const [plannedWorkouts, completedActivities, wellnessRecords] = await Promise.all([
+    const [calendarEvents, completedActivities, wellnessRecords] = await Promise.all([
       fetchList(eventsUrl),
       fetchList(activitiesUrl),
       fetchList(wellnessUrl).catch(() => [])
     ]);
     if (sequence !== requestSequence) return;
+    // Keep notes out of training totals, activity pairing and bulk workout actions.
+    notes = calendarEvents.filter(event => event.category === 'NOTE');
     events = [
-      ...plannedWorkouts
+      ...calendarEvents
         .filter(event => !event.category || event.category === 'WORKOUT')
         .map(event => ({ ...event, _source: 'planned' })),
       ...completedActivities.map(activity => ({ ...activity, _source: 'activity' }))
@@ -785,7 +808,8 @@ async function loadCalendar(credentials, { openOnError = false } = {}) {
     setLoading(false);
     setConnectionState(true, 'Intervals.icu');
     if (connectDialog.open) {
-      formMessage.textContent = `Connected. Loaded ${events.length} calendar entr${events.length === 1 ? 'y' : 'ies'}.`;
+      const count = events.length + notes.length;
+      formMessage.textContent = `Connected. Loaded ${count} calendar entr${count === 1 ? 'y' : 'ies'}.`;
       formMessage.classList.add('success');
       setTimeout(() => { if (connectDialog.open) connectDialog.close(); }, 850);
     }
@@ -931,6 +955,114 @@ function openConnectionDialog(message = '') {
   document.querySelector('#disconnect-button').hidden = !apiCredentials;
   if (!connectDialog.open) connectDialog.showModal();
 }
+
+function openNoteEditor(dateValue, weekly, note = null) {
+  if (!apiCredentials) {
+    openConnectionDialog('Connect to Intervals.icu to add calendar notes.');
+    return;
+  }
+  const date = parseLocalDate(dateValue);
+  const start = weekly ? mondayOf(date) : date;
+  const menuSelector = weekly
+    ? `[data-week-start="${dateKey(start)}"] [data-week-menu]`
+    : `.day-cell[data-day-key="${dateKey(start)}"] [data-day-menu]`;
+  if (!note) weeksRoot.querySelector(menuSelector)?.focus({ preventScroll: true });
+  const readOnly = Boolean(note && (!note.id || note.athlete_cannot_edit));
+  const kind = weekly ? 'week note' : 'note';
+  const title = noteForm.elements.namedItem('title');
+  const details = noteForm.elements.namedItem('description');
+  const message = noteForm.querySelector('#note-message');
+  const remove = noteForm.querySelector('#note-delete');
+  const save = noteForm.querySelector('[type="submit"]');
+  const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+  noteForm.querySelector('#note-heading').textContent = `${readOnly ? 'View' : note ? 'Edit' : 'Add'} ${kind}`;
+  noteForm.querySelector('#note-date').textContent = weekly
+    ? `Week ${getISOWeekNumber(start)} · ${dates.formatRange(start, new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6))}`
+    : new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(start);
+  title.value = note?.name || '';
+  details.value = note?.description || '';
+  title.readOnly = details.readOnly = readOnly;
+  const color = note ? note.color : weekly ? 'blue' : 'yellow';
+  noteForm.querySelector('#note-swatches').innerHTML = noteColors.map(value => {
+    const label = value[0].toUpperCase() + value.slice(1);
+    return `<input type="radio" name="color" value="${value}" data-color="${value}" aria-label="${label}" title="${label}"${color === value ? ' checked' : ''}>`;
+  }).join('');
+  noteForm.querySelector('.note-colors').hidden = readOnly;
+  remove.hidden = !note || readOnly;
+  save.hidden = readOnly;
+  noteForm.querySelector('.builder-cancel').textContent = readOnly ? 'Close' : 'Cancel';
+  message.textContent = readOnly ? 'This note is read-only.' : '';
+
+  async function writeNote(deleting) {
+    if (readOnly || noteForm.inert) return;
+    if (deleting && (!note || !window.confirm(`Delete this ${kind} from Intervals.icu? This cannot be undone.`))) return;
+    const athlete = encodeURIComponent(apiCredentials.athleteId || '0');
+    const url = `${API_BASE}/athlete/${athlete}/events${note ? '/' + encodeURIComponent(note.id) : ''}`;
+    const body = {
+      category: 'NOTE', for_week: weekly,
+      start_date_local: note?.start_date_local || `${dateKey(start)}T00:00:00`,
+      name: title.value.trim(), description: details.value,
+      color: noteForm.elements.namedItem('color').value || note?.color
+    };
+    noteForm.inert = true;
+    message.textContent = deleting ? 'Deleting…' : 'Saving…';
+    try {
+      const response = await fetch(url, {
+        method: deleting ? 'DELETE' : note ? 'PUT' : 'POST',
+        headers: { Authorization: apiBasicAuth(apiCredentials.apiKey), Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: deleting ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(20000), cache: 'no-store'
+      });
+      if (!response.ok) {
+        message.textContent = `Intervals.icu could not ${deleting ? 'delete' : 'save'} this note (${response.status}).`;
+        return;
+      }
+      let focusSelector = menuSelector;
+      if (deleting) {
+        notes = notes.filter(item => item !== note);
+      } else {
+        const result = await response.json().catch(() => null);
+        const saved = { ...note, ...body, ...result };
+        if (!saved.id) {
+          // A successful create without a response body needs a refresh to get the event ID.
+          noteDialog.close();
+          await loadCalendar(apiCredentials);
+          return;
+        }
+        if (note) notes = notes.map(item => item === note ? saved : item);
+        else notes.push(saved);
+        focusSelector = `[data-note-index="${notes.indexOf(saved)}"]`;
+      }
+      noteDialog.close();
+      renderCalendar();
+      weeksRoot.querySelector(focusSelector)?.focus({ preventScroll: true });
+      showCalendarFeedback(`${weekly ? 'Week note' : 'Note'} ${deleting ? 'deleted' : 'saved'}`);
+    } catch {
+      message.textContent = 'Could not confirm the change. Check your connection and refresh before retrying.';
+    } finally {
+      noteForm.inert = false;
+    }
+  }
+
+  noteForm.onsubmit = event => {
+    event.preventDefault();
+    writeNote(false);
+  };
+  remove.onclick = () => writeNote(true);
+  noteDialog.showModal();
+}
+
+noteDialog.addEventListener('cancel', event => {
+  if (noteForm.inert) event.preventDefault();
+});
+noteDialog.addEventListener('click', event => {
+  if (!noteForm.inert && event.target.closest('[data-note-close]')) noteDialog.close();
+});
+noteDialog.addEventListener('close', () => {
+  noteForm.reset();
+  noteForm.onsubmit = null;
+  noteForm.querySelector('#note-delete').onclick = null;
+});
 
 function openWorkout(event) {
   const kind = sportClass(event.type);
@@ -1417,6 +1549,7 @@ document.querySelector('#disconnect-button').addEventListener('click', () => {
   saveCredentials(null);
   setLoading(false);
   events = sampleEvents();
+  notes = [];
   wellnessByDate = new Map();
   renderCalendar();
   setConnectionState(false, 'Sample calendar');
@@ -1472,6 +1605,7 @@ function showCalendarFeedback(label) {
 }
 
 async function handleWeekAction(action, weekStart) {
+  if (action === 'note') return openNoteEditor(weekStart, true);
   const monday = parseLocalDate(weekStart);
   const plans = plansForWeek(monday);
   if (action === 'copy' && plans.length) {
@@ -1684,6 +1818,7 @@ weeksRoot.addEventListener('click', event => {
     const { dayAction: action, dayKey } = actionButton.dataset;
     closeCalendarMenus();
     if (action === 'add') openWorkoutBuilder(dayKey);
+    else if (action === 'note') openNoteEditor(dayKey, false);
     else if (action === 'copy') copyDayWorkouts(dayKey);
     else if (action === 'cut') copyDayWorkouts(dayKey, true);
     else if (action === 'paste') pasteWorkouts(dayKey, calendarClipboard);
@@ -1691,6 +1826,12 @@ weeksRoot.addEventListener('click', event => {
     return;
   }
   if (!event.target.closest('.day-menu-popover')) closeCalendarMenus();
+  const noteButton = event.target.closest('[data-note-index]');
+  if (noteButton) {
+    const note = notes[Number(noteButton.dataset.noteIndex)];
+    if (note) openNoteEditor(note.start_date_local, Boolean(note.for_week), note);
+    return;
+  }
   const addButton = event.target.closest('[data-add-workout]');
   if (addButton) {
     openWorkoutBuilder(addButton.dataset.addWorkout);

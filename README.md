@@ -12,11 +12,17 @@ python3 -m http.server 8000
 
 Then open <http://localhost:8000>.
 
-The calendar starts with labeled sample workouts. Select **Connect Intervals.icu**, enter your personal API key from **Settings → Developer Settings**, and use athlete ID `0` for your own account. The app requests `WORKOUT` calendar events, activities, and daily wellness records for the displayed month. Available sleep duration, HRV, and resting heart rate are shown on their calendar days. Those values must first be synced into Intervals.icu (for example, through its Garmin Connect integration). Your credentials are held in this browser tab's session storage and requests go directly from your browser to `https://intervals.icu/api/v1`.
+The calendar starts with labeled sample workouts. Select **Connect Intervals.icu**, enter your personal API key from **Settings → Developer Settings**, and use athlete ID `0` for your own account. The app loads calendar events, activities, and daily wellness records for the visible weeks. Available sleep duration, HRV, and resting heart rate are shown on their calendar days. Those values must first be synced into Intervals.icu (for example, through its Garmin Connect integration). Your credentials are held in this browser tab's session storage and requests go directly from your browser to `https://intervals.icu/api/v1`.
 
 This browser key flow is intended for a personal app. A public, multi-user version should use OAuth with a server-side authorization-code exchange so no OAuth client secret is shipped to the browser.
 
 Detailed activity streams are cached in this browser's local storage for up to 24 hours (up to 8 activities) so reopening a session does not repeat the API request.
+
+## Daily and weekly notes
+
+When connected, choose **Add note** from a day's menu or **Add week note** from a week number. Enter a title, optional details and a color. Daily notes appear in the day cell. Weekly notes appear above the Monday–Sunday summary.
+
+Select a note card to edit or delete it. Changes sync to Intervals.icu. Notes are excluded from training totals and from day and week workout actions, including bulk deletion.
 
 ## Copy a training week
 

@@ -67,6 +67,28 @@
       </form>
     </dialog>
 
+    <dialog class="workout-dialog note-dialog" id="note-dialog" aria-labelledby="note-heading" aria-describedby="note-date">
+      <form id="note-form">
+        <div class="workout-detail-top">
+          <h2 id="note-heading">Add note</h2>
+          <button type="button" class="dialog-close" data-note-close aria-label="Close">×</button>
+        </div>
+        <p id="note-date"></p>
+        <label class="builder-field">Title<input name="title" required pattern=".*\S.*" autofocus></label>
+        <label class="builder-field">Details<textarea name="description" rows="5" placeholder="Optional details"></textarea></label>
+        <fieldset class="note-colors">
+          <legend>Color</legend>
+          <div id="note-swatches"></div>
+        </fieldset>
+        <p id="note-message" class="form-message" role="status"></p>
+        <div class="builder-actions">
+          <button type="button" id="note-delete" hidden>Delete</button>
+          <button type="button" class="builder-cancel" data-note-close>Cancel</button>
+          <button type="submit" class="builder-save">Save note</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog class="workout-dialog" id="workout-dialog" aria-labelledby="workout-dialog-title">
       <div class="workout-dialog-content" id="workout-dialog-content"></div>
     </dialog>
