@@ -951,3 +951,84 @@ body { background: var(--calendar-canvas); }
   #note-form .builder-field input, #note-form .builder-field textarea { font-size: 16px; }
   #note-form .builder-actions button { padding: 0 9px; }
 }
+
+/* Training progress, personal bests and activity details */
+#records-button { color: #82530a; background: #fff9e9; border-color: #efdfb5; margin: 0; white-space: nowrap; }
+#records-button:hover { background: #ffefbf; }
+.insights-dialog { padding: 20px 22px; max-height: 88dvh; overflow: auto; font-size: 12px; }
+.insights-dialog p { line-height: 1.5; color: var(--muted); }
+.insights-dialog .builder-field { margin-top: 12px; }
+.insights-dialog .builder-actions { margin-bottom: -20px; }
+#records-list article { display: grid; gap: 5px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#records-list time { font-size: 11px; color: var(--muted); }
+.awards { display: grid; gap: 4px; font-size: 12px; }
+.award { display: block; padding: 7px 9px; border-radius: 6px; overflow-wrap: anywhere; }
+.award b { margin-right: 4px; }
+.award b::before { content: '★ '; }
+.award small { display: block; margin-top: 3px; font-size: 11px; }
+.award.gold { color: #724602; background: #ffedac; }
+.award.silver { color: #39516b; background: #e6ecf4; }
+.award.threshold { color: #694095; background: #f0e5fc; }
+.workout-card .awards { position: relative; margin-top: 5px; font-size: 10px; }
+.workout-card .award { padding: 4px; }
+.workout-card .award b { display: block; }
+.workout-card .awards > small { position: absolute; right: 3px; top: 4px; }
+.plan-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; color: #465566; font-size: 10px; }
+.plan-line .paired-indicator { margin: 0; padding: 2px 4px; font-size: 10px; }
+.compliance { display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 4px; border-radius: 4px; }
+.compliance.green { background: #dff3e7; color: #22623f; }
+.compliance.amber { background: #fff0cf; color: #834a06; }
+.compliance.red { background: #ffe3e0; color: #922f29; }
+.summary-card { padding: 12px; }
+.summary-stats { margin-bottom: 10px; }
+.week-progress { border-top: 1px solid #e4ebe8; padding-top: 7px; color: #394e61; font-size: 10px; font-variant-numeric: tabular-nums; }
+.week-counts, .sport-total, .goal-line, .targets-button { display: flex; align-items: center; justify-content: space-between; gap: 3px; margin-bottom: 4px; }
+.week-counts > span:not(.compliance) { color: #805009; }
+.week-numbers { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 4px 2px; margin: 7px 0; text-align: right; }
+.week-numbers > :nth-child(4n+1) { text-align: left; }
+.week-numbers b { font-size: 9px; color: var(--muted); }
+.week-numbers strong { color: #21644c; }
+.targets-button { width: 100%; margin: 7px 0 0; padding: 6px; font-weight: 700; color: #285d49; border: 1px solid #d6e5de; border-radius: 5px; background: #f2f8f5; cursor: pointer; }
+.targets-button:hover { background: #e5f2eb; }
+.goal { margin-top: 8px; }
+.goal-line { margin: 4px 0 2px; }
+.goal-bar, .zone-line > span:first-of-type { height: 6px; border-radius: 4px; overflow: hidden; background: #e7ecef; }
+.goal-bar i, .zone-line i { display: block; height: 100%; border-radius: inherit; background: #3a976f; }
+.workout-dialog:has(.interval-panel) { width: min(980px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; }
+.workout-dialog-content > .awards { margin: 12px 0; }
+.plan-comparison { padding: 12px; border-radius: 8px; background: #f1f6f9; font-size: 12px; }
+.plan-comparison div { margin-top: 4px; }
+.plan-comparison div span { display: inline-block; min-width: 90px; color: var(--muted); }
+.plan-comparison h3, .zone-section h3, .intervals-section h3 { margin: 0 0 8px; font-size: 13px; overflow-wrap: anywhere; }
+.zone-section, .intervals-section { margin: 18px 0; font-size: 12px; }
+.zone-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.zone-groups > div { padding: 10px; border-radius: 8px; border: 1px solid #e3e9ee; }
+.zone-groups h4 { margin: 0 0 6px; }
+.zone-line { display: grid; grid-template-columns: 28px 1fr 52px 38px; gap: 3px; align-items: center; text-align: right; margin: 4px 0; font-size: 11px; font-variant-numeric: tabular-nums; }
+.zone-line b { text-align: left; overflow-wrap: anywhere; }
+.interval-scroll { overflow: auto; max-height: 260px; border: 1px solid var(--line); border-radius: 8px; }
+.interval-scroll table { width: 100%; border-collapse: collapse; text-align: right; font-variant-numeric: tabular-nums; }
+.interval-scroll th, .interval-scroll td { white-space: nowrap; padding: 7px 10px; }
+.interval-scroll th:first-child { text-align: left; }
+.interval-scroll thead th { position: sticky; top: 0; color: #385268; background: #eaf1f6; }
+.interval-scroll tr:nth-child(even) { background: #f6f8fa; }
+@media (min-width: 601px) and (max-width: 930px) {
+  .sync-status { display: none; }
+  .header-actions { gap: 6px; }
+  .summary-card { padding: 9px 6px; }
+  .week-numbers { font-size: 9px; }
+}
+@media (max-width: 600px) {
+  #records-button { padding: 0 7px; }
+  .week-progress { font-size: 11px; }
+  .week-numbers { grid-template-columns: 1fr 1fr 1fr 1fr; }
+  .workout-card:has(.awards, .plan-line) { max-height: none; }
+  .workout-card .award { padding: 2px; font-size: 8px; }
+  .workout-card .award b { font-size: 0; margin: 0; }
+  .workout-card .award b::before { font-size: 9px; content: '★'; }
+  .workout-card .awards > small { top: 1px; right: 1px; font-size: 8px; }
+  .plan-line > span:not(.compliance) { display: none; }
+  .plan-line { margin-top: 2px; }
+  .plan-line .compliance { font-size: 8px; padding: 2px; }
+  .insights-dialog input, .insights-dialog select { font-size: 16px; }
+}

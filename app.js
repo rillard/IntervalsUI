@@ -1,3 +1,8 @@
+import {
+  achievements, clockTime, compliance, complianceColor, distance as eventDistance,
+  duration as eventDuration, effortLabel, load, recordComparison, totals, weekProgress, zones
+} from './training.js';
+
 const API_BASE = 'https://intervals.icu/api/v1';
 const STORAGE_KEY = 'stride.intervals.credentials.v1';
 const LOCAL_WORKOUTS_KEY = 'stride.local-workouts.v1';
@@ -24,6 +29,9 @@ const now = new Date();
 let visibleMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 let events = [];
 let notes = [];
+let targets = [];
+let recordsRequest;
+const records = new Map();
 let wellnessByDate = new Map();
 let localWorkouts = readLocalWorkouts();
 let viewMode = 'month';
@@ -387,14 +395,6 @@ function formatDistance(meters) {
   return `${km.toFixed(decimals)} km`;
 }
 
-function eventDuration(event) {
-  return [event.moving_time, event.workout_doc?.duration, event.duration].find(value => Number(value) > 0) ?? 0;
-}
-
-function eventDistance(event) {
-  return [event.distance, event.workout_doc?.distance].find(value => Number(value) > 0) ?? 0;
-}
-
 function sportClass(type = '') {
   const normalized = String(type).toLowerCase();
   if (normalized.includes('ride') || normalized.includes('cycl')) return 'ride';
@@ -542,9 +542,272 @@ function summarySparkline(values, label, color) {
   return `<svg class="summary-sparkline" style="--trend-color:${color}" viewBox="0 0 100 26" role="img" aria-label="${label} trend, latest ${Math.round(latest)}, range ${Math.round(min)} to ${Math.round(max)}"><path class="summary-sparkline-track" d="M 2 24 H 98"/><path class="summary-sparkline-line" d="${path}"/><g class="summary-sparkline-dots">${dots}</g></svg>`;
 }
 
+function pairedPlan(activity) {
+  if (activity._source !== 'activity' || activity.paired_event_id == null) return null;
+  return events.find(item => item._source === 'planned' && String(item.id) === String(activity.paired_event_id));
+}
+
+function planComparison(activity, compact = false) {
+  const plan = pairedPlan(activity);
+  if (!plan) return '';
+  const percent = compliance(activity, plan);
+  const badge = percent == null ? '' : `<span class="compliance ${complianceColor(percent)}" title="Compliance to plan">${percent}%${compact ? '' : ' compliance'}</span>`;
+  const values = item => [
+    formatDuration(eventDuration(item)), formatDistance(eventDistance(item)),
+    item.icu_training_load != null ? Math.round(load(item)) + ' TSS' : ''
+  ].filter(Boolean).join(' · ') || '—';
+  if (compact) return `<span class="plan-line"><span class="paired-indicator">Paired</span>${badge}<span>Plan ${values(plan)}</span></span>`;
+  return `<section class="plan-comparison">
+    <h3>${escapeHTML(plan.name || 'Planned workout')} ${badge}</h3>
+    <div><span>Planned</span>${values(plan)}</div><div><span>Completed</span>${values(activity)}</div>
+  </section>`;
+}
+
+function awardsMarkup(activity, compact = false) {
+  const awards = achievements(activity);
+  if (!awards.length) return '';
+  const rows = awards.map((award, index) => {
+    const previous = records.get(String(activity.id) + '/' + index);
+    const best = award.type.startsWith('BEST_');
+    const label = previous ? 'All-time PB' : best ? 'Season best' : 'Threshold';
+    return { previous, best, html: `<span class="award ${previous ? 'gold' : best ? 'silver' : 'threshold'}">
+      <b>${label}</b> ${escapeHTML(effortLabel(award))}
+      ${!compact && previous ? `<small>${escapeHTML(previous)}</small>` : ''}
+    </span>` };
+  });
+  const featured = rows.find(row => row.previous) || rows.find(row => row.best) || rows[0];
+  return `<span class="awards" data-awards="${escapeHTML(activity.id)}">${compact
+    ? featured.html + (rows.length > 1 ? `<small>+${rows.length - 1}</small>` : '')
+    : rows.map(row => row.html).join('')}</span>`;
+}
+
+async function athleteList(path, params, signal) {
+  const url = `${API_BASE}/athlete/${encodeURIComponent(apiCredentials.athleteId || '0')}/${path}?${new URLSearchParams(params)}`;
+  const response = await fetch(url, {
+    headers: { Authorization: apiBasicAuth(apiCredentials.apiKey), Accept: 'application/json' },
+    signal, cache: 'no-store'
+  });
+  if (!response.ok) throw new Error('Intervals.icu returned ' + response.status);
+  return response.json();
+}
+
+async function verifyRecords(activities, signal) {
+  const groups = new Map();
+  for (const activity of activities) {
+    const day = parseLocalDate(activity.start_date_local);
+    if (!day || !activity.type) continue;
+    achievements(activity).forEach((award, index) => {
+      if (!award.type.startsWith('BEST_')) return;
+      const path = award.type === 'BEST_POWER' ? 'power-curves.json' : 'pace-curves.json';
+      const key = path + activity.type;
+      if (!groups.has(key)) groups.set(key, { path, type: activity.type, entries: [] });
+      const yesterday = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1);
+      groups.get(key).entries.push({ activity, award, index, before: dateKey(yesterday), through: dateKey(day) });
+    });
+  }
+  for (const { path, type, entries } of groups.values()) {
+    if (signal.aborted) return;
+    const days = [...new Set(entries.flatMap(e => [e.before, e.through]))];
+    const curves = days.map(day => 'r.1900-01-01.' + day).join(',');
+    try {
+      const result = await athleteList(path, {
+        type, curves, fields: 'list.id,list.end_date_local,list.secs,list.distance,list.values,list.activity_id'
+      }, AbortSignal.any([signal, AbortSignal.timeout(20000)]));
+      if (signal.aborted || !Array.isArray(result?.list)) continue;
+      const curve = day => result.list.find(c => c.id === 'r.1900-01-01.' + day || c.end_date_local?.slice(0, 10) === day);
+      for (const { activity, award, index, before, through } of entries) {
+        const previous = recordComparison(activity, award, curve(before), curve(through));
+        if (previous) records.set(String(activity.id) + '/' + index, previous);
+      }
+      // Update badges in place, keeping open menus, keyboard focus and charts intact.
+      const byId = new Map(entries.map(({ activity }) => [String(activity.id), activity]));
+      document.querySelectorAll('[data-awards]').forEach(node => {
+        const activity = byId.get(node.dataset.awards);
+        if (activity) node.outerHTML = awardsMarkup(activity, Boolean(node.closest('.workout-card')));
+      });
+    } catch { /* Native achievements remain visible when curve history is unavailable. */ }
+  }
+}
+
+const historyDialog = document.querySelector('#records-dialog');
+const historyMonth = document.querySelector('#records-month');
+const historyList = document.querySelector('#records-list');
+let historyRequest;
+
+async function showRecords() {
+  historyRequest?.abort();
+  historyRequest = new AbortController();
+  const { signal } = historyRequest;
+  const month = historyMonth.value;
+  const first = parseLocalDate(month + '-01');
+  if (!first) return;
+  const range = {
+    oldest: dateKey(first),
+    newest: dateKey(new Date(first.getFullYear(), first.getMonth() + 1, 0))
+  };
+  historyList.textContent = 'Loading achievements…';
+  try {
+    let activities = events.filter(a => a._source === 'activity' && a.start_date_local?.startsWith(month));
+    const visible = month === dateKey(visibleMonth).slice(0, 7);
+    if (!visible) {
+      activities = await athleteList('activities', {
+        ...range, fields: 'id,name,type,start_date_local,icu_achievements'
+      }, AbortSignal.any([signal, AbortSignal.timeout(20000)]));
+    }
+    if (signal.aborted) return;
+    const rows = activities.filter(a => achievements(a).length)
+      .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local)));
+    historyList.innerHTML = rows.map(activity => `<article>
+      <time>${escapeHTML(activity.start_date_local?.slice(0, 10))}</time>
+      <strong>${escapeHTML(activity.name || activity.type || 'Activity')}</strong>
+      ${awardsMarkup(activity)}
+    </article>`).join('') || 'No achievements this month.';
+    if (!visible) verifyRecords(rows, signal);
+  } catch {
+    if (!signal.aborted) historyList.textContent = 'Could not load achievements. Try selecting the month again.';
+  }
+}
+
+document.querySelector('#records-button').addEventListener('click', () => {
+  if (!apiCredentials) return openConnectionDialog('Connect to view your achievements.');
+  historyMonth.value = dateKey(visibleMonth).slice(0, 7);
+  historyDialog.showModal();
+  showRecords();
+});
+historyMonth.addEventListener('change', showRecords);
+historyDialog.addEventListener('close', () => {
+  historyRequest?.abort();
+  historyList.replaceChildren();
+});
+
+function weekTargets(start) {
+  return targets.filter(t => {
+    const date = parseLocalDate(t.start_date_local);
+    return date && dateKey(mondayOf(date)) === start;
+  });
+}
+
+function trainingSport(type) {
+  return { ride: 'Ride', run: 'Run', swim: 'Swim', strength: 'WeightTraining' }[sportClass(type)] || type || 'Other';
+}
+
+function weeklyBreakdown(week, weekEvents) {
+  const start = dateKey(week[0]);
+  const end = dateKey(week[6]);
+  const activities = events.filter(a => a._source === 'activity' && a.start_date_local?.slice(0, 10) >= start
+    && a.start_date_local.slice(0, 10) <= end);
+  const plans = apiCredentials ? plansForWeek(week[0]) : weekEvents;
+  const stats = weekProgress(plans, activities, dateKey(new Date()));
+  const awards = activities.reduce((n, a) => n + achievements(a).length, 0);
+  const sports = new Map();
+  for (const activity of activities) {
+    const sport = displaySportType(trainingSport(activity.type));
+    if (!sports.has(sport)) sports.set(sport, []);
+    sports.get(sport).push(activity);
+  }
+  const metrics = [
+    ['Time', 'time', formatCompactDuration],
+    ['Distance', 'distance', n => formatDistance(n) || '0 km'],
+    ['TSS', 'load', Math.round]
+  ];
+  const goals = weekTargets(start).map(target => {
+    const matches = item => !target.type || item.type === target.type || trainingSport(item.type) === target.type;
+    const actual = totals(activities.filter(matches));
+    const bars = metrics.map(([label, key, format]) => {
+      const goal = Number(target[key + '_target']);
+      if (!(goal > 0)) return '';
+      const progress = Math.round(actual[key] / goal * 100);
+      return `<div class="goal-line"><span>${label} · ${format(actual[key])} / ${format(goal)}</span><b>${progress}%</b></div>
+        <div class="goal-bar"><i style="width:${Math.min(100, progress)}%"></i></div>`;
+    }).join('');
+    return bars ? `<div class="goal"><b>${escapeHTML(displaySportType(target.type || 'All sports'))}</b>${bars}</div>` : '';
+  }).join('');
+  const button = apiCredentials ? `<button type="button" class="targets-button" data-targets="${start}">Weekly targets <span>${goals ? 'Edit' : '+ Set'}</span></button>` : '';
+  if (!plans.length && !activities.length && !goals) return button;
+  return `<section class="week-progress" aria-label="Weekly progress">
+    <div class="week-counts"><b>${plans.length ? `${stats.paired} / ${plans.length} plans done` : 'No plans'}</b>${awards ? `<span>★ ${awards} award${awards === 1 ? '' : 's'}</span>` : ''}</div>
+    ${stats.missed || stats.compliance != null ? `<div class="week-counts"><span>${stats.missed ? stats.missed + ' missed' : ''}</span>${stats.compliance != null ? `<span class="compliance ${complianceColor(stats.compliance)}" title="Paired ${stats.basis} vs plans completed or missed, excluding ignored activities">${stats.compliance}% compliance</span>` : ''}</div>` : ''}
+    <div class="week-numbers"><span></span><b>Done</b><b>Left</b><b>Plan</b>
+      ${metrics.map(([label, key, format]) => `<span>${label}</span><strong>${format(stats.done[key])}</strong><span>${format(stats.remaining[key])}</span><span>${format(stats.planned[key])}</span>`).join('')}
+    </div>
+    ${[...sports].map(([sport, items]) => {
+      const sum = totals(items);
+      return `<div class="sport-total"><span>${escapeHTML(sport)}</span><b>${formatDistance(sum.distance) || formatDuration(sum.time) || '—'}</b></div>`;
+    }).join('')}
+    ${button}${goals}
+  </section>`;
+}
+
+const targetsDialog = document.querySelector('#targets-dialog');
+const targetsForm = document.querySelector('#targets-form');
+
+function editTargets(start) {
+  const existing = weekTargets(start);
+  const { sport, minutes, km, tss } = targetsForm.elements;
+  const message = targetsForm.querySelector('.form-message');
+  const choices = new Set([...existing.map(t => t.type || ''), 'Ride', 'Run', 'Swim', 'WeightTraining']);
+  sport.innerHTML = [...choices].map(type =>
+    `<option value="${escapeHTML(type)}">${escapeHTML(displaySportType(type || 'All sports'))}</option>`).join('');
+  targetsForm.querySelector('h2').textContent = 'Week ' + getISOWeekNumber(parseLocalDate(start)) + ' targets';
+  const selected = () => existing.find(t => (t.type || '') === sport.value);
+  sport.onchange = () => {
+    const target = selected();
+    minutes.value = target?.time_target / 60 || '';
+    km.value = target?.distance_target / 1000 || '';
+    tss.value = target?.load_target || '';
+    const locked = Boolean(target && (!target.id || target.athlete_cannot_edit));
+    targetsForm.querySelector('[type=submit]').disabled = locked;
+    message.textContent = locked ? 'This target is read-only.' : '';
+  };
+  sport.onchange();
+  targetsForm.onsubmit = async event => {
+    event.preventDefault();
+    if (targetsForm.inert) return;
+    const target = selected();
+    const body = {
+      category: 'TARGET', type: sport.value || null, name: target?.name || 'Weekly',
+      start_date_local: target?.start_date_local || start + 'T00:00:00',
+      time_target: Math.round(Number(minutes.value) * 60), distance_target: Math.round(Number(km.value) * 1000),
+      load_target: Number(tss.value)
+    };
+    if (!target && !body.time_target && !body.distance_target && !body.load_target) {
+      message.textContent = 'Enter at least one target.';
+      return;
+    }
+    const url = `${API_BASE}/athlete/${encodeURIComponent(apiCredentials.athleteId || '0')}/events`;
+    targetsForm.inert = true;
+    message.textContent = 'Saving…';
+    try {
+      const response = await fetch(target ? url + '/' + encodeURIComponent(target.id) : url, {
+        method: target ? 'PUT' : 'POST',
+        headers: { Authorization: apiBasicAuth(apiCredentials.apiKey), Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(20000)
+      });
+      if (!response.ok) {
+        message.textContent = 'Could not save targets (' + response.status + ').';
+        return;
+      }
+      const result = await response.json().catch(() => null);
+      const saved = { ...target, ...body, ...result };
+      targetsDialog.close();
+      if (!saved.id) return loadCalendar(apiCredentials);
+      if (target) targets = targets.map(t => t === target ? saved : t);
+      else targets.push(saved);
+      renderCalendar();
+      weeksRoot.querySelector(`[data-targets="${start}"]`)?.focus({ preventScroll: true });
+      showCalendarFeedback('Weekly targets saved');
+    } catch {
+      message.textContent = 'Could not confirm changes. Refresh before retrying.';
+    } finally {
+      targetsForm.inert = false;
+    }
+  };
+  targetsDialog.showModal();
+}
+targetsDialog.addEventListener('cancel', event => { if (targetsForm.inert) event.preventDefault(); });
+targetsForm.querySelector('[type=button]').addEventListener('click', () => targetsDialog.close());
+
 function summaryMarkup(week, weekEvents) {
-  const totalSeconds = weekEvents.reduce((sum, event) => sum + Number(eventDuration(event) || 0), 0);
-  const totalLoad = weekEvents.reduce((sum, event) => sum + Number(event.icu_training_load || 0), 0);
   const ctlEvent = [...weekEvents].reverse().find(event => Number.isFinite(Number(event.icu_ctl)) && event.icu_ctl !== null);
   const atlEvent = [...weekEvents].reverse().find(event => Number.isFinite(Number(event.icu_atl)) && event.icu_atl !== null);
   const ctl = ctlEvent ? Number(ctlEvent.icu_ctl) : null;
@@ -594,10 +857,7 @@ function summaryMarkup(week, weekEvents) {
       <div class="summary-trend"><div class="summary-trend-heading"><span>Form</span><b>${trendLatest(formTrend)}</b></div>${summarySparkline(formTrend, 'Form', '#d28a52')}</div>
       <div class="summary-trend"><div class="summary-trend-heading"><span>HRV</span><b>${trendLatest(hrvTrend)}</b></div>${summarySparkline(hrvTrend, 'HRV', '#6685d7')}</div>
     </div>
-    <div class="summary-metric"><span>Total duration</span><strong>${formatCompactDuration(totalSeconds)}</strong></div>
-    <div class="summary-meter"><span style="width:${Math.min(100, (totalSeconds / 21600) * 100)}%"></span></div>
-    <div class="summary-metric"><span>Total TSS</span><strong>${Math.round(totalLoad)}</strong></div>
-    <div class="summary-meter load"><span style="width:${Math.min(100, (totalLoad / 700) * 100)}%"></span></div>
+    ${weeklyBreakdown(week, weekEvents)}
     <div class="summary-empty">${workouts ? `${workouts} calendar ${workouts === 1 ? 'entry' : 'entries'} this week` : 'No workouts this week'}</div>
   </aside>`;
 }
@@ -623,17 +883,20 @@ function workoutMarkup(event, index) {
   const isPaired = event._source === 'activity'
     ? Boolean(event.paired_event_id)
     : event._source === 'planned' && events.some(item => item._source === 'activity' && String(item.paired_event_id) === String(event.id));
+  const comparison = planComparison(event, true);
+  const awards = achievements(event);
   const paired = isPaired ? ' paired' : '';
   const eventDate = parseLocalDate(event.start_date_local);
   const isMissed = event._source === 'planned' && !event._sample && !isPaired
     && eventDate && dateKey(eventDate) < dateKey(new Date());
-  return `<div class="workout-card-wrap"><button class="workout-card ${kind} ${sourceClass} ${restrictedClass}${paired}" type="button" data-event-index="${index}"${canDrag ? ' draggable="true" title="Drag to another day or onto a completed activity to pair"' : ''} aria-label="${escapeHTML(showType)}: ${escapeHTML(name)}${isMissed ? ', not done' : ''}">
+  return `<div class="workout-card-wrap"><button class="workout-card ${kind} ${sourceClass} ${restrictedClass}${paired}" type="button" data-event-index="${index}"${canDrag ? ' draggable="true" title="Drag to another day or onto a completed activity to pair"' : ''} aria-label="${escapeHTML(showType)}: ${escapeHTML(name)}${isMissed ? ', not done' : ''}${awards.length ? ', ' + escapeHTML(awards.map(effortLabel).join(', ')) : ''}">
     ${isMissed ? '<span class="missed-indicator">NOT DONE</span>' : ''}
     <span class="workout-type"><i class="sport-icon" aria-hidden="true">${sportIconMarkup(showType)}</i>${escapeHTML(showType)}</span>
     <span class="workout-title">${escapeHTML(name)}</span>
+    ${awardsMarkup(event, true)}
     ${skyline}
     <span class="workout-meta">${meta || `<span>${escapeHTML(fallbackMeta)}</span>`}</span>
-    ${description}${paired ? '<span class="paired-indicator" title="This workout is paired with a completed activity">Paired</span>' : ''}
+    ${description}${comparison}${paired && !comparison ? '<span class="paired-indicator" title="This workout is paired with a completed activity">Paired</span>' : ''}
   </button>${canDelete ? `<button class="calendar-delete" type="button" data-calendar-delete="${index}" aria-label="Delete ${escapeHTML(name)}" title="Delete workout or activity">×</button>` : ''}</div>`;
 }
 
@@ -719,7 +982,7 @@ function renderCalendar() {
 }
 
 function setConnectionState(connected, label = '') {
-  const synced = events.length + notes.length;
+  const synced = events.length + notes.length + targets.length;
   document.querySelector('#connection-dot').classList.toggle('connected', connected);
   document.querySelector('#connection-label').textContent = connected ? 'Connected' : 'Connect Intervals.icu';
   syncStatus.classList.toggle('connected', connected);
@@ -795,6 +1058,10 @@ async function loadCalendar(credentials, { openOnError = false } = {}) {
     ]);
     if (sequence !== requestSequence) return;
     // Keep notes out of training totals, activity pairing and bulk workout actions.
+    targets = calendarEvents.filter(event => event.category === 'TARGET');
+    recordsRequest?.abort();
+    recordsRequest = new AbortController();
+    records.clear();
     notes = calendarEvents.filter(event => event.category === 'NOTE');
     events = [
       ...calendarEvents
@@ -805,10 +1072,11 @@ async function loadCalendar(credentials, { openOnError = false } = {}) {
     wellnessByDate = new Map(wellnessRecords.filter(record => record?.id).map(record => [String(record.id), record]));
     saveCredentials(credentials);
     renderCalendar();
+    verifyRecords(completedActivities, recordsRequest.signal);
     setLoading(false);
     setConnectionState(true, 'Intervals.icu');
     if (connectDialog.open) {
-      const count = events.length + notes.length;
+      const count = events.length + notes.length + targets.length;
       formMessage.textContent = `Connected. Loaded ${count} calendar entr${count === 1 ? 'y' : 'ies'}.`;
       formMessage.classList.add('success');
       setTimeout(() => { if (connectDialog.open) connectDialog.close(); }, 850);
@@ -1080,19 +1348,26 @@ function openWorkout(event) {
   const canManage = event._source === 'planned' && Boolean(event.id) && !event._sample && !event._local;
   const canManageActivity = event._source === 'activity' && Boolean(event.id) && !event._sample && !event._local;
   const wellness = wellnessMarkup(wellnessByDate.get(date ? dateKey(date) : ''), true);
-  const analysis = event._source === 'activity' ? '<div class="activity-analysis-placeholder" role="status">Loading activity streams…</div>' : '';
+  const canAnalyze = event._source === 'activity' && !isRestricted && event.id && apiCredentials;
+  const analysis = canAnalyze ? '<div class="activity-analysis-placeholder" role="status">Loading activity streams…</div>' : '';
   workoutDialogContent.innerHTML = `<div class="workout-detail-top"><span class="workout-detail-sport" style="--sport-color:var(--${kind})"><i></i>${escapeHTML(sportLabel)}</span><button class="dialog-close" type="button" data-close-workout aria-label="Close">×</button></div>
     <div class="workout-detail-date">${escapeHTML(dateText)}</div>
     <h2 id="workout-dialog-title">${escapeHTML(title)}</h2>
     <div class="workout-detail-metrics">${metrics.map(([label, value]) => `<span>${label}<strong>${escapeHTML(value)}</strong></span>`).join('')}</div>
+    ${awardsMarkup(event)}
+    ${planComparison(event)}
     ${wellness}
+    ${canAnalyze ? zoneMarkup(event) + '<section class="intervals-section"><h3>Intervals</h3><div class="interval-panel" role="status">Loading intervals…</div></section>' : ''}
     ${analysis}
     ${description ? `<div class="workout-description-full">${escapeHTML(description)}</div>` : '<div class="workout-description-full">No workout notes.</div>'}
     <p class="builder-note error" id="workout-action-message" role="status"></p>
     ${event._local ? '<p class="builder-note">Saved in this browser only · Not synced to Intervals.icu</p>' : ''}
     <div class="workout-dialog-actions">${event._sample || event._local ? '' : '<a class="icu-link" href="https://intervals.icu" target="_blank" rel="noreferrer">Open Intervals.icu ↗</a>'}${canManage ? `<span class="workout-manage-actions"><button type="button" data-edit-event="${escapeHTML(String(event.id))}">Edit</button><button type="button" class="delete-workout" data-delete-event="${escapeHTML(String(event.id))}">Delete</button></span>` : ''}${canManageActivity ? `<span class="workout-manage-actions"><button type="button" data-edit-activity="${escapeHTML(String(event.id))}">Edit name</button><button type="button" class="delete-workout" data-delete-activity="${escapeHTML(String(event.id))}">Delete</button></span>` : ''}<button type="button" data-close-workout>Done</button></div>`;
   if (!workoutDialog.open) workoutDialog.showModal();
-  if (event._source === 'activity') loadActivityAnalysis(event);
+  if (canAnalyze) {
+    loadIntervals(event);
+    loadActivityAnalysis(event);
+  }
 }
 
 async function deletePlannedWorkout(event, button) {
@@ -1214,6 +1489,56 @@ async function deleteCompletedActivity(activity, button) {
     message.textContent = error instanceof TypeError ? 'Could not reach Intervals.icu. Check your connection and try again.' : error.message;
     button.disabled = false;
     button.textContent = 'Delete activity';
+  }
+}
+
+function zoneMarkup(activity) {
+  const groups = zones(activity);
+  if (!groups.length) return '';
+  return `<section class="zone-section"><h3>Time in zones</h3><div class="zone-groups">
+    ${groups.map(group => `<div><h4>${group.label}</h4>${group.rows.map((row, i) => {
+      const percent = Math.round(100 * row.seconds / group.total);
+      return `<div class="zone-line"><b>${escapeHTML(row.name)}</b>
+        <span><i style="width:${Math.min(100, percent)}%;background:${ACTIVITY_POWER_ZONE_COLORS[i] || '#697b97'}"></i></span>
+        <time>${row.seconds ? clockTime(row.seconds) : '0:00'}</time><span>${percent}%</span></div>`;
+    }).join('')}</div>`).join('')}
+  </div></section>`;
+}
+
+function intervalsMarkup(rows, type) {
+  if (!rows?.length) return 'No intervals recorded.';
+  const swim = sportClass(type) === 'swim';
+  const unit = swim ? 100 : 1000;
+  const number = n => n != null && Number.isFinite(Number(n)) ? Math.round(n) : '—';
+  return `<div class="interval-scroll" tabindex="0"><table><thead><tr>
+    <th>Interval</th><th>Time</th><th>Distance</th><th>W</th><th>HR</th><th>Cadence</th><th>Pace /${swim ? '100 m' : 'km'}</th>
+    </tr></thead><tbody>${rows.map((row, i) => {
+      const seconds = row.moving_time || row.elapsed_time;
+      const speed = row.average_speed || row.distance / seconds;
+      return `<tr><th scope="row">${i + 1} · ${escapeHTML(row.label || row.type || 'Interval')}</th>
+        <td>${clockTime(seconds)}</td><td>${row.distance > 0 ? Math.round(row.distance) + ' m' : '—'}</td>
+        <td>${number(row.average_watts)}</td><td>${number(row.average_heartrate)}</td>
+        <td>${number(row.average_cadence)}</td><td>${speed > 0 ? clockTime(unit / speed) : '—'}</td></tr>`;
+    }).join('')}</tbody></table></div>`;
+}
+
+async function loadIntervals(activity) {
+  const panel = workoutDialogContent.querySelector('.interval-panel');
+  if (!panel) return;
+  if (activity.icu_intervals?.length) {
+    panel.innerHTML = intervalsMarkup(activity.icu_intervals, activity.type);
+    return;
+  }
+  try {
+    const response = await fetch(`${API_BASE}/activity/${encodeURIComponent(activity.id)}/intervals`, {
+      headers: { Authorization: apiBasicAuth(apiCredentials.apiKey), Accept: 'application/json' },
+      signal: AbortSignal.timeout(20000), cache: 'no-store'
+    });
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    if (panel.isConnected) panel.innerHTML = intervalsMarkup(result.icu_intervals, activity.type);
+  } catch {
+    panel.textContent = 'Intervals unavailable for this activity.';
   }
 }
 
@@ -1550,6 +1875,9 @@ document.querySelector('#disconnect-button').addEventListener('click', () => {
   setLoading(false);
   events = sampleEvents();
   notes = [];
+  targets = [];
+  recordsRequest?.abort();
+  records.clear();
   wellnessByDate = new Map();
   renderCalendar();
   setConnectionState(false, 'Sample calendar');
@@ -1826,6 +2154,8 @@ weeksRoot.addEventListener('click', event => {
     return;
   }
   if (!event.target.closest('.day-menu-popover')) closeCalendarMenus();
+  const targetsButton = event.target.closest('[data-targets]');
+  if (targetsButton) return editTargets(targetsButton.dataset.targets);
   const noteButton = event.target.closest('[data-note-index]');
   if (noteButton) {
     const note = notes[Number(noteButton.dataset.noteIndex)];

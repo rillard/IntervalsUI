@@ -18,6 +18,20 @@ This browser key flow is intended for a personal app. A public, multi-user versi
 
 Detailed activity streams are cached in this browser's local storage for up to 24 hours (up to 8 activities) so reopening a session does not repeat the API request.
 
+## Records and activity details
+
+Select **★ Records** to browse achievements by month. Activity cards highlight power and pace bests and increases in FTP or lactate threshold heart rate. Silver indicates a season best reported by Intervals.icu. Gold requires the activity to own the matching best on the curve through that day and improve on the previous day's historical curve. The previous result and improvement appear in the detail view. Comparisons use the available Intervals.icu history and local calendar days. Missing curves leave the season badge in place.
+
+Open a completed activity to compare it with its paired plan and inspect its intervals and zone times. Power, heart rate and pace zones are independent. Sweet spot overlaps other power zones and is excluded from the total used to calculate percentages. The interval table loads on demand.
+
+## Weekly progress
+
+**Done** includes all completed activities. **Left** counts unpaired workouts scheduled for today or later. **Plan** includes the original plans, even when their paired activities are displayed instead. Weekly compliance compares paired work against completed and missed plans using training load, or duration when load is unavailable. Ignored pairs are excluded. Activity cards use Intervals.icu compliance when available. Green indicates 80–120%, amber covers the rest of 50–150%, and red marks results outside that range.
+
+Select **Weekly targets** in a connected calendar to set or edit one sport's goals for a Monday–Sunday week. Minutes, kilometres and TSS are saved as Intervals.icu target events. Progress bars show actual work only. Cycling totals include virtual rides.
+
+Run the calculation tests with `node --test tests/training.test.mjs` using a recent Node.js version. The browser app requires no build step.
+
 ## Daily and weekly notes
 
 When connected, choose **Add note** from a day's menu or **Add week note** from a week number. Enter a title, optional details and a color. Daily notes appear in the day cell. Weekly notes appear above the Monday–Sunday summary.
