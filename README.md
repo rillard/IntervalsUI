@@ -23,3 +23,7 @@ Detailed activity streams are cached in this browser's local storage for up to 2
 Select a week number and choose **Copy week**. Select the destination week number and choose **Paste week**. You can change months and paste the same week more than once. If the destination already has plans, the calendar asks before adding more.
 
 Each plan keeps its weekday and local start time. Synced plans are created in Intervals.icu and local plans stay in this browser. Paired workouts copy the original plan. Completed activities, wellness data and sample workouts are excluded.
+
+## Delete a week's planned workouts
+
+Select the week number and choose **Delete planned workouts**. Check the Monday–Sunday date range and workout count before confirming. This permanently deletes synced plans from Intervals.icu and local plans from this browser, including plans paired with completed activities. Completed activities and wellness data stay on the calendar.

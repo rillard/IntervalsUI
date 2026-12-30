@@ -819,7 +819,7 @@ body { background: var(--calendar-canvas); }
   .weekdays { min-width: 0; grid-template-columns: 30px repeat(7, minmax(0, 1fr)); }
   .week-row { min-height: 0; display: grid; grid-template-columns: 30px minmax(0, 1fr); overflow: visible; }
   .week-number { font-size: 10px; }
-  .sync-status.clipboard-feedback {
+  .sync-status.calendar-feedback {
     display: flex;
     position: fixed;
     bottom: max(16px, env(safe-area-inset-bottom));

@@ -679,12 +679,15 @@ function renderCalendar() {
     const weekEnd = week[6];
     const weekEvents = week.flatMap(date => grouped.get(dateKey(date)) ?? []);
     const weekNumber = getISOWeekNumber(weekStart);
+    const hasPlans = plansForWeek(weekStart).length > 0;
     return `<section class="week-row${week.some(date => dateKey(date) === todayKey) ? ' is-current' : ''}" aria-label="Week ${weekNumber}, ${escapeHTML(new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(weekStart))} to ${escapeHTML(new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(weekEnd))}">
       <div class="week-number" data-week-start="${dateKey(weekStart)}">
         <button type="button" class="week-menu-button" data-week-menu aria-label="Actions for week ${weekNumber}" title="Week ${weekNumber} actions" aria-haspopup="menu" aria-expanded="false">${weekNumber}</button>
         <div class="day-menu-popover" role="menu" aria-label="Week ${weekNumber}" hidden>
-          <button type="button" role="menuitem" data-week-action="copy"${plansForWeek(weekStart).length ? '' : ' disabled'}>Copy week</button>
+          <button type="button" role="menuitem" data-week-action="copy"${hasPlans ? '' : ' disabled'}>Copy week</button>
           <button type="button" role="menuitem" data-week-action="paste"${weekClipboard ? '' : ' disabled'}>Paste week${weekClipboard ? ` · ${workoutCount(weekClipboard.length)}` : ''}</button>
+          <span class="day-menu-separator" role="separator"></span>
+          <button type="button" role="menuitem" class="day-menu-delete" data-week-action="delete"${hasPlans ? '' : ' disabled'}>Delete planned workouts</button>
         </div>
       </div>
       <div class="week-days" role="row">${daysMarkup}</div>${summaryMarkup(week, weekEvents)}
@@ -1452,7 +1455,8 @@ function plansForWeek(monday) {
   const end = dateKey(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6));
   return [...events, ...localWorkouts].filter(item => {
     const day = item.start_date_local?.slice(0, 10);
-    return day >= start && day <= end && !item._sample && (item._source === 'planned' || item._local);
+    return day >= start && day <= end && !item._sample && item._source !== 'activity'
+      && (item._source === 'planned' || item._local) && (!item.category || item.category === 'WORKOUT');
   });
 }
 
@@ -1460,11 +1464,11 @@ function workoutCount(count) {
   return `${count} workout${count === 1 ? '' : 's'}`;
 }
 
-function showClipboardFeedback(label) {
+function showCalendarFeedback(label) {
   setConnectionState(Boolean(apiCredentials), label);
-  syncStatus.classList.add('clipboard-feedback');
+  syncStatus.classList.add('calendar-feedback');
   clearTimeout(feedbackTimer);
-  feedbackTimer = setTimeout(() => syncStatus.classList.remove('clipboard-feedback'), 4000);
+  feedbackTimer = setTimeout(() => syncStatus.classList.remove('calendar-feedback'), 4000);
 }
 
 async function handleWeekAction(action, weekStart) {
@@ -1476,10 +1480,28 @@ async function handleWeekAction(action, weekStart) {
       offset: (parseLocalDate(item.start_date_local).getDay() + 6) % 7
     }));
     renderCalendar();
-    showClipboardFeedback(`Week ${getISOWeekNumber(monday)} · ${workoutCount(plans.length)} copied`);
+    showCalendarFeedback(`Week ${getISOWeekNumber(monday)} · ${workoutCount(plans.length)} copied`);
   } else if (action === 'paste' && weekClipboard) {
     if (!plans.length || window.confirm(`The week starting ${weekStart} already has ${workoutCount(plans.length)}. Add ${workoutCount(weekClipboard.length)} and keep the existing plans?`)) {
       await pasteWorkouts(weekStart, weekClipboard);
+    }
+  } else if (action === 'delete' && plans.length) {
+    const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+    const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).formatRange(monday, sunday);
+    const synced = plans.filter(item => !item._local).length;
+    const local = plans.length - synced;
+    const scope = [
+      synced && `${synced} will be deleted from Intervals.icu.`,
+      local && `${local} will be deleted from this browser.`
+    ].filter(Boolean).join(' ');
+    const message = [
+      `Delete ${plans.length} planned workout${plans.length === 1 ? '' : 's'} for ${dates}?`,
+      scope,
+      'Completed activities will be kept, even when paired with a deleted plan.',
+      'This cannot be undone.'
+    ].join('\n\n');
+    if (window.confirm(message)) {
+      await removePlans(plans, 'delete');
     }
   }
   weeksRoot.querySelector(`[data-week-start="${weekStart}"] [data-week-menu]`)?.focus({ preventScroll: true });
@@ -1510,26 +1532,55 @@ function copyDayWorkouts(dayKey, cut = false) {
   const selected = dayItems(dayKey).filter(item => item._source === 'planned' || item._local);
   calendarClipboard = selected.map(item => ({ event: { ...item }, offset: 0 }));
   if (cut) {
-    cutDayWorkouts(selected);
+    removePlans(selected, 'cut');
     return;
   }
   renderCalendar();
-  showClipboardFeedback(`${workoutCount(selected.length)} copied`);
+  showCalendarFeedback(`${workoutCount(selected.length)} copied`);
 }
 
-async function cutDayWorkouts(selected) {
+async function removePlans(selected, action) {
+  if (!selected.length || weeksRoot.inert) return;
+  const header = document.querySelector('.app-header');
   const athlete = encodeURIComponent(apiCredentials?.athleteId || '0');
-  const results = await Promise.allSettled(selected.map(item => item._local ? Promise.resolve(item) : fetch(
-    `${API_BASE}/athlete/${athlete}/events/${encodeURIComponent(item.id)}`,
-    { method: 'DELETE', headers: { Authorization: apiBasicAuth(apiCredentials.apiKey), Accept: 'application/json' }, cache: 'no-store' }
-  ).then(response => { if (!response.ok) throw new Error(`${response.status}`); return item; })));
-  const removed = new Set(results.filter(result => result.status === 'fulfilled').map(result => result.value));
-  events = events.filter(item => !removed.has(item));
-  localWorkouts = localWorkouts.filter(item => !removed.has(item));
-  try { localStorage.setItem(LOCAL_WORKOUTS_KEY, JSON.stringify(localWorkouts)); } catch { /* Storage is optional for this view. */ }
+  const removed = new Set();
+  header.inert = true;
+  weeksRoot.inert = true;
+  try {
+    showCalendarFeedback(`${action === 'cut' ? 'Cutting' : 'Deleting'} ${workoutCount(selected.length)}…`);
+    const synced = selected.filter(item => !item._local && item._source === 'planned' && item.id);
+    await Promise.allSettled(synced.map(async item => {
+      const response = await fetch(`${API_BASE}/athlete/${athlete}/events/${encodeURIComponent(item.id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: apiBasicAuth(apiCredentials.apiKey), Accept: 'application/json' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(20000)
+      });
+      if (response.ok) removed.add(item);
+    }));
+    const removedIds = new Set([...removed].map(item => String(item.id)));
+    events = events.filter(item => !removed.has(item)).map(item =>
+      item._source === 'activity' && removedIds.has(String(item.paired_event_id))
+        ? { ...item, paired_event_id: null } : item
+    );
+    const local = selected.filter(item => item._local);
+    if (local.length) {
+      const remaining = localWorkouts.filter(item => !local.includes(item));
+      try {
+        localStorage.setItem(LOCAL_WORKOUTS_KEY, JSON.stringify(remaining));
+        localWorkouts = remaining;
+        local.forEach(item => removed.add(item));
+      } catch { /* Keep unsaved removals visible and count them as failures. */ }
+    }
+  } finally {
+    header.inert = false;
+    weeksRoot.inert = false;
+  }
   renderCalendar();
-  const failed = results.filter(result => result.status === 'rejected').length;
-  setConnectionState(Boolean(apiCredentials), failed ? `Cut ${removed.size}; ${failed} could not be removed` : `${removed.size} workout${removed.size === 1 ? '' : 's'} cut`);
+  const verb = action === 'cut' ? 'cut' : 'deleted';
+  const failed = selected.length - removed.size;
+  showCalendarFeedback(failed ? `${removed.size} of ${selected.length} ${verb}` : `${workoutCount(removed.size)} ${verb}`);
+  if (failed) window.alert(`${workoutCount(failed)} could not be removed. Refresh the calendar before trying again.`);
 }
 
 async function pasteWorkouts(startKey, clipboard) {
@@ -1551,7 +1602,7 @@ async function pasteWorkouts(startKey, clipboard) {
         continue;
       }
       if (!apiCredentials) throw new Error('Connect Intervals.icu to paste synced workouts.');
-      showClipboardFeedback(`Pasting ${pasted.length + 1} of ${clipboard.length}…`);
+      showCalendarFeedback(`Pasting ${pasted.length + 1} of ${clipboard.length}…`);
       const body = {
         category: 'WORKOUT', start_date_local: startLocal, type: source.type,
         name: source.name || source.type || 'Workout',
@@ -1580,7 +1631,7 @@ async function pasteWorkouts(startKey, clipboard) {
   try { localStorage.setItem(LOCAL_WORKOUTS_KEY, JSON.stringify(localWorkouts)); } catch { /* Keep the current session visible. */ }
   renderCalendar();
   const label = failure ? `${pasted.length} of ${clipboard.length} pasted` : `${workoutCount(pasted.length)} pasted`;
-  showClipboardFeedback(label);
+  showCalendarFeedback(label);
   if (failure) window.alert(`${label}. ${failure} Check the calendar before trying again to avoid duplicates.`);
 }
 
