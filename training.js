@@ -71,24 +71,48 @@ export function zones(activity) {
   });
 }
 
+function activityAchievements(activity) {
+  return Array.isArray(activity.icu_achievements) ? activity.icu_achievements : [];
+}
+
 export function achievements(activity) {
-  return (Array.isArray(activity.icu_achievements) ? activity.icu_achievements : []).filter(a =>
-    ['BEST_POWER', 'BEST_PACE', 'FTP_UP', 'LTHR_UP'].includes(a?.type));
+  return activityAchievements(activity).filter(a => a?.type === 'BEST_POWER' || a?.type === 'BEST_PACE');
+}
+
+function effortDuration(secs) {
+  return secs < 60 ? secs + 's' : secs % 60 ? clockTime(secs) : secs / 60 + ' min';
+}
+
+export function thresholdUpdates(activity) {
+  const updates = [];
+  const awards = activityAchievements(activity);
+  const ftp = awards.find(a => a?.type === 'FTP_UP');
+  if (ftp) {
+    // Keep power and duration from the same effort. Neither watts nor the
+    // generic achievement value is a reliable FTP setting.
+    const effort = [
+      { watts: activity.icu_pm_ftp_watts, secs: activity.icu_pm_ftp_secs },
+      ftp
+    ].find(({ watts, secs }) => Number.isInteger(watts) && watts > 0 && Number.isInteger(secs) && secs > 0);
+    updates.push(effort
+      ? 'Estimated FTP increased after an effort of ' + effort.watts + ' W for ' + effortDuration(effort.secs)
+      : 'Estimated FTP increased');
+  }
+  if (awards.some(a => a?.type === 'LTHR_UP')) updates.push('Threshold heart rate increased');
+  return updates;
 }
 
 export function effortLabel(award) {
-  const { type, message, watts, secs, distance, value } = award;
+  const { type, message, watts, secs, distance } = award;
   if (type === 'BEST_POWER' && secs > 0 && watts > 0) {
-    const length = secs < 60 ? secs + 's' : secs % 60 ? clockTime(secs) : secs / 60 + ' min';
-    return length + ' · ' + watts + ' W';
+    return effortDuration(secs) + ' · ' + watts + ' W';
   }
   if (type === 'BEST_PACE' && distance > 0 && secs > 0) {
     return (distance >= 1000 ? distance / 1000 + ' km' : distance + ' m') + ' · ' + clockTime(secs);
   }
-  if (message) return message;
-  if (type === 'FTP_UP') return 'FTP up' + (value || watts ? ' · ' + (value || watts) + ' W' : '');
-  if (type === 'LTHR_UP') return 'LTHR up' + (value ? ' · ' + value + ' bpm' : '');
-  return type === 'BEST_POWER' ? 'Best power' : 'Best pace';
+  if (type === 'BEST_POWER') return message || 'Best power';
+  if (type === 'BEST_PACE') return message || 'Best pace';
+  return '';
 }
 
 // Compare the same point on the athlete's historical curves before and through

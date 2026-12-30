@@ -1,7 +1,8 @@
 import {
   achievements, clockTime, compliance, complianceColor, distance as eventDistance,
-  duration as eventDuration, effortLabel, load, recordComparison, totals, weekProgress, zones
+  duration as eventDuration, effortLabel, load, recordComparison, thresholdUpdates, totals, weekProgress, zones
 } from './training.js';
+import { benchmarks, curveLeaders, mergeRecords, paceRecords, powerRecords, windowStarts } from './records.js';
 
 const API_BASE = 'https://intervals.icu/api/v1';
 const STORAGE_KEY = 'stride.intervals.credentials.v1';
@@ -32,6 +33,8 @@ let notes = [];
 let targets = [];
 let recordsRequest;
 const records = new Map();
+const periodRecords = new Map();
+let calendarRecords = Promise.resolve([]);
 let wellnessByDate = new Map();
 let localWorkouts = readLocalWorkouts();
 let viewMode = 'month';
@@ -563,22 +566,137 @@ function planComparison(activity, compact = false) {
   </section>`;
 }
 
+function activityAwards(activity) {
+  if (activity._source === 'planned' || activity._sample || activity._local) return [];
+  return mergeRecords(achievements(activity), periodRecords.get(String(activity.id)));
+}
+
+function periodChange(award, key) {
+  const prior = award[key];
+  const power = award.type === 'BEST_POWER';
+  const difference = power ? '+' + (award.watts - prior) + ' W' : clockTime(prior - award.secs) + ' faster';
+  return (key === 'year' ? 'Year' : '90 days') + ' · previous ' +
+    (power ? prior + ' W' : clockTime(prior)) + ' · ' + difference;
+}
+
 function awardsMarkup(activity, compact = false) {
-  const awards = achievements(activity);
-  if (!awards.length) return '';
+  if (activity._source === 'planned' || activity._sample || activity._local || activity.id == null) return '';
+  const awards = activityAwards(activity);
+  if (!awards.length) return `<span hidden data-awards="${escapeHTML(activity.id)}"></span>`;
   const rows = awards.map((award, index) => {
-    const previous = records.get(String(activity.id) + '/' + index);
-    const best = award.type.startsWith('BEST_');
-    const label = previous ? 'All-time PB' : best ? 'Season best' : 'Threshold';
-    return { previous, best, html: `<span class="award ${previous ? 'gold' : best ? 'silver' : 'threshold'}">
+    const previous = award.native && records.get(String(activity.id) + '/' + index);
+    const periods = [award.year && activity.start_date_local.slice(0, 4), award.rolling && '90-day'].filter(Boolean);
+    const label = previous ? 'All-time PB' : periods.length ? periods.join(' + ') + ' best' : 'Season best';
+    const style = previous ? 'gold' : award.year ? 'year' : award.rolling ? 'rolling' : 'silver';
+    const details = [previous, award.year && periodChange(award, 'year'), award.rolling && periodChange(award, 'rolling')].filter(Boolean);
+    return { previous, award, html: `<span class="award ${style}">
       <b>${label}</b> ${escapeHTML(effortLabel(award))}
-      ${!compact && previous ? `<small>${escapeHTML(previous)}</small>` : ''}
+      ${compact ? '' : details.map(detail => `<small>${escapeHTML(detail)}</small>`).join('')}
     </span>` };
   });
-  const featured = rows.find(row => row.previous) || rows.find(row => row.best) || rows[0];
+  const featured = rows.find(row => row.previous) || rows.find(row => row.award.year) ||
+    rows.find(row => row.award.rolling) || rows[0];
   return `<span class="awards" data-awards="${escapeHTML(activity.id)}">${compact
     ? featured.html + (rows.length > 1 ? `<small>+${rows.length - 1}</small>` : '')
     : rows.map(row => row.html).join('')}</span>`;
+}
+
+function refreshAwardBadges(activities) {
+  const byId = new Map(activities.map(activity => [String(activity.id), activity]));
+  document.querySelectorAll('[data-awards]').forEach(node => {
+    const activity = byId.get(node.dataset.awards);
+    if (!activity) return;
+    const card = node.closest('.workout-card');
+    node.outerHTML = awardsMarkup(activity, Boolean(card));
+    if (card) {
+      const label = card.getAttribute('aria-label').split(' · Awards: ')[0];
+      const badges = card.querySelector('.awards')?.innerText.trim();
+      card.setAttribute('aria-label', label + (badges ? ' · Awards: ' + badges : ''));
+    }
+  });
+  weeksRoot.querySelectorAll('[data-week-awards]').forEach(node => {
+    const monday = node.dataset.weekAwards;
+    const count = events.reduce((n, item) => {
+      if (item._source !== 'activity') return n;
+      const date = parseLocalDate(item.start_date_local);
+      return date && dateKey(mondayOf(date)) === monday ? n + activityAwards(item).length : n;
+    }, 0);
+    node.textContent = count ? `★ ${count} award${count === 1 ? '' : 's'}` : '';
+  });
+}
+
+function curveRange(start, end) {
+  return `r.${start}.${end}`;
+}
+
+async function fetchCurves(sport, ranges, signal, withActivities = false) {
+  const path = sport === 'Ride' ? 'power-curves.json' : 'pace-curves.json';
+  const params = { type: sport, curves: ranges.join(',') };
+  if (!withActivities) params.fields = 'list.id,list.start_date_local,list.end_date_local,list.secs,list.distance,list.values,list.activity_id';
+  const result = await athleteList(path, params, AbortSignal.any([signal, AbortSignal.timeout(20000)]));
+  if (!Array.isArray(result?.list)) throw new Error('Missing effort curves');
+  const curves = new Map();
+  for (const curve of result.list) {
+    curves.set(curve.id, curve);
+    if (curve.start_date_local && curve.end_date_local) {
+      curves.set(curveRange(curve.start_date_local.slice(0, 10), curve.end_date_local.slice(0, 10)), curve);
+    }
+  }
+  return { curves, activities: result.activities || {} };
+}
+
+async function loadSportRecords(sport, activities, signal) {
+  const days = [...new Set(activities.map(a => a.start_date_local.slice(0, 10)))].sort();
+  if (sport === 'Ride') {
+    // One small, duration-filtered request includes all the comparison rides,
+    // even when a visible week crosses a month or year boundary.
+    const oldest = Object.values(windowStarts(days[0])).sort()[0];
+    const payload = await athleteList('activity-power-curves.json', {
+      type: sport, oldest, newest: days.at(-1), secs: benchmarks.Ride.join(',')
+    }, AbortSignal.any([signal, AbortSignal.timeout(20000)]));
+    return powerRecords(payload, new Set(activities.map(a => String(a.id))));
+  }
+  const results = new Map();
+  // Compare identical start dates before and through each run or swim day.
+  for (let offset = 0; offset < days.length; offset += 5) {
+    const checks = [];
+    for (const day of days.slice(offset, offset + 5)) {
+      const yesterday = parseLocalDate(day);
+      yesterday.setDate(yesterday.getDate() - 1);
+      for (const [period, start] of Object.entries(windowStarts(day))) {
+        if (start === day) continue;
+        checks.push({ period, before: curveRange(start, dateKey(yesterday)), through: curveRange(start, day) });
+      }
+    }
+    const ranges = [...new Set(checks.flatMap(c => [c.before, c.through]))];
+    const { curves } = await fetchCurves(sport, ranges, signal);
+    for (const check of checks) {
+      paceRecords(sport, curves.get(check.before), curves.get(check.through), check.period, results);
+    }
+  }
+  return results;
+}
+
+async function loadPeriodRecords(activities, signal) {
+  const sports = Object.keys(benchmarks).filter(sport => activities.some(a => a.type && trainingSport(a.type) === sport));
+  const failures = [];
+  await Promise.all(sports.map(async sport => {
+    const selected = activities.filter(a => a.id != null && a.type && !a._note &&
+      trainingSport(a.type) === sport && parseLocalDate(a.start_date_local));
+    if (!selected.length) return;
+    try {
+      const results = await loadSportRecords(sport, selected, signal);
+      if (signal.aborted) return;
+      for (const activity of selected) {
+        const id = String(activity.id);
+        periodRecords.set(id, results.get(id) || []);
+      }
+      refreshAwardBadges(selected);
+    } catch {
+      if (!signal.aborted) failures.push(sport);
+    }
+  }));
+  return failures;
 }
 
 async function athleteList(path, params, signal) {
@@ -597,7 +715,6 @@ async function verifyRecords(activities, signal) {
     const day = parseLocalDate(activity.start_date_local);
     if (!day || !activity.type) continue;
     achievements(activity).forEach((award, index) => {
-      if (!award.type.startsWith('BEST_')) return;
       const path = award.type === 'BEST_POWER' ? 'power-curves.json' : 'pace-curves.json';
       const key = path + activity.type;
       if (!groups.has(key)) groups.set(key, { path, type: activity.type, entries: [] });
@@ -619,12 +736,7 @@ async function verifyRecords(activities, signal) {
         const previous = recordComparison(activity, award, curve(before), curve(through));
         if (previous) records.set(String(activity.id) + '/' + index, previous);
       }
-      // Update badges in place, keeping open menus, keyboard focus and charts intact.
-      const byId = new Map(entries.map(({ activity }) => [String(activity.id), activity]));
-      document.querySelectorAll('[data-awards]').forEach(node => {
-        const activity = byId.get(node.dataset.awards);
-        if (activity) node.outerHTML = awardsMarkup(activity, Boolean(node.closest('.workout-card')));
-      });
+      refreshAwardBadges(entries.map(e => e.activity));
     } catch { /* Native achievements remain visible when curve history is unavailable. */ }
   }
 }
@@ -634,47 +746,91 @@ const historyMonth = document.querySelector('#records-month');
 const historyList = document.querySelector('#records-list');
 let historyRequest;
 
+const historyPeriod = document.querySelector('#records-period');
+const historySport = document.querySelector('#records-sport');
+const historyStatus = document.querySelector('#records-status');
+
+async function showLeaders(period, sport, signal) {
+  const end = dateKey(new Date());
+  const start = windowStarts(end)[period];
+  const range = curveRange(start, end);
+  historyStatus.textContent = `${start} – ${end} · ${sport === 'Ride' ? 'Best average power' : 'Fastest elapsed time'}`;
+  const { curves, activities } = await fetchCurves(sport, [range], signal, true);
+  if (signal.aborted) return;
+  const rows = curveLeaders(sport, curves.get(range) || curves.values().next().value);
+  historyList.innerHTML = rows.map(award => {
+    const activity = activities[award.id] || events.find(a => a._source === 'activity' && String(a.id) === String(award.id));
+    const date = activity?.start_date_local?.slice(0, 10);
+    return `<article class="record-leader">
+      <strong>${escapeHTML(effortLabel(award))}</strong>
+      <time>${escapeHTML(date || '')}</time>
+      ${activity?.name ? `<span>${escapeHTML(activity.name)}</span>` : ''}
+    </article>`;
+  }).join('') || 'No matching efforts in this period.';
+}
+
+function renderRecordMonth(activities) {
+  const rows = activities.filter(a => activityAwards(a).length)
+    .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local)));
+  historyList.innerHTML = rows.map(activity => `<article>
+    <time>${escapeHTML(activity.start_date_local?.slice(0, 10))}</time>
+    <strong>${escapeHTML(activity.name || activity.type || 'Activity')}</strong>
+    ${awardsMarkup(activity)}
+  </article>`).join('') || 'No achievements this month.';
+}
+
 async function showRecords() {
   historyRequest?.abort();
   historyRequest = new AbortController();
   const { signal } = historyRequest;
-  const month = historyMonth.value;
-  const first = parseLocalDate(month + '-01');
-  if (!first) return;
-  const range = {
-    oldest: dateKey(first),
-    newest: dateKey(new Date(first.getFullYear(), first.getMonth() + 1, 0))
-  };
+  const period = historyPeriod.querySelector(':checked').value;
+  historyMonth.parentElement.hidden = period !== 'history';
+  historySport.parentElement.hidden = period === 'history';
   historyList.textContent = 'Loading achievements…';
   try {
-    let activities = events.filter(a => a._source === 'activity' && a.start_date_local?.startsWith(month));
-    const visible = month === dateKey(visibleMonth).slice(0, 7);
-    if (!visible) {
-      activities = await athleteList('activities', {
-        ...range, fields: 'id,name,type,start_date_local,icu_achievements'
-      }, AbortSignal.any([signal, AbortSignal.timeout(20000)]));
+    if (period !== 'history') {
+      await showLeaders(period, historySport.value, signal);
+      return;
     }
+    const month = historyMonth.value;
+    const first = parseLocalDate(month + '-01');
+    if (!first) {
+      historyList.textContent = 'Select a month.';
+      return;
+    }
+    historyStatus.textContent = 'Checking 90-day and calendar-year bests…';
+    const visible = month === dateKey(visibleMonth).slice(0, 7);
+    const activities = visible
+      ? events.filter(a => a._source === 'activity' && a.start_date_local?.startsWith(month))
+      : await athleteList('activities', {
+        oldest: dateKey(first), newest: dateKey(new Date(first.getFullYear(), first.getMonth() + 1, 0)),
+        fields: 'id,name,type,start_date_local,icu_achievements'
+      }, AbortSignal.any([signal, AbortSignal.timeout(20000)]));
     if (signal.aborted) return;
-    const rows = activities.filter(a => achievements(a).length)
-      .sort((a, b) => String(b.start_date_local).localeCompare(String(a.start_date_local)));
-    historyList.innerHTML = rows.map(activity => `<article>
-      <time>${escapeHTML(activity.start_date_local?.slice(0, 10))}</time>
-      <strong>${escapeHTML(activity.name || activity.type || 'Activity')}</strong>
-      ${awardsMarkup(activity)}
-    </article>`).join('') || 'No achievements this month.';
-    if (!visible) verifyRecords(rows, signal);
+    if (!visible) verifyRecords(activities, signal);
+    if (activities.some(a => activityAwards(a).length)) renderRecordMonth(activities);
+    const failures = await (visible ? calendarRecords : loadPeriodRecords(activities, signal));
+    if (signal.aborted) return;
+    historyStatus.textContent = failures.length
+      ? `Could not check ${failures.join(', ')} bests. Showing available achievements.`
+      : 'New bests compare earlier efforts in the same 90-day window or calendar year. Gold marks verified all-time PBs.';
+    renderRecordMonth(activities);
   } catch {
-    if (!signal.aborted) historyList.textContent = 'Could not load achievements. Try selecting the month again.';
+    if (!signal.aborted) {
+      historyStatus.textContent = '';
+      historyList.textContent = 'Could not load records. Try selecting the period again.';
+    }
   }
 }
 
 document.querySelector('#records-button').addEventListener('click', () => {
   if (!apiCredentials) return openConnectionDialog('Connect to view your achievements.');
+  historyPeriod.querySelector('[value="history"]').checked = true;
   historyMonth.value = dateKey(visibleMonth).slice(0, 7);
   historyDialog.showModal();
   showRecords();
 });
-historyMonth.addEventListener('change', showRecords);
+for (const input of [historyMonth, historyPeriod, historySport]) input.addEventListener('change', showRecords);
 historyDialog.addEventListener('close', () => {
   historyRequest?.abort();
   historyList.replaceChildren();
@@ -698,7 +854,7 @@ function weeklyBreakdown(week, weekEvents) {
     && a.start_date_local.slice(0, 10) <= end);
   const plans = apiCredentials ? plansForWeek(week[0]) : weekEvents;
   const stats = weekProgress(plans, activities, dateKey(new Date()));
-  const awards = activities.reduce((n, a) => n + achievements(a).length, 0);
+  const awards = activities.reduce((n, a) => n + activityAwards(a).length, 0);
   const sports = new Map();
   for (const activity of activities) {
     const sport = displaySportType(trainingSport(activity.type));
@@ -725,7 +881,7 @@ function weeklyBreakdown(week, weekEvents) {
   const button = apiCredentials ? `<button type="button" class="targets-button" data-targets="${start}">Weekly targets <span>${goals ? 'Edit' : '+ Set'}</span></button>` : '';
   if (!plans.length && !activities.length && !goals) return button;
   return `<section class="week-progress" aria-label="Weekly progress">
-    <div class="week-counts"><b>${plans.length ? `${stats.paired} / ${plans.length} plans done` : 'No plans'}</b>${awards ? `<span>★ ${awards} award${awards === 1 ? '' : 's'}</span>` : ''}</div>
+    <div class="week-counts"><b>${plans.length ? `${stats.paired} / ${plans.length} plans done` : 'No plans'}</b><span data-week-awards="${start}">${awards ? `★ ${awards} award${awards === 1 ? '' : 's'}` : ''}</span></div>
     ${stats.missed || stats.compliance != null ? `<div class="week-counts"><span>${stats.missed ? stats.missed + ' missed' : ''}</span>${stats.compliance != null ? `<span class="compliance ${complianceColor(stats.compliance)}" title="Paired ${stats.basis} vs plans completed or missed, excluding ignored activities">${stats.compliance}% compliance</span>` : ''}</div>` : ''}
     <div class="week-numbers"><span></span><b>Done</b><b>Left</b><b>Plan</b>
       ${metrics.map(([label, key, format]) => `<span>${label}</span><strong>${format(stats.done[key])}</strong><span>${format(stats.remaining[key])}</span><span>${format(stats.planned[key])}</span>`).join('')}
@@ -884,12 +1040,12 @@ function workoutMarkup(event, index) {
     ? Boolean(event.paired_event_id)
     : event._source === 'planned' && events.some(item => item._source === 'activity' && String(item.paired_event_id) === String(event.id));
   const comparison = planComparison(event, true);
-  const awards = achievements(event);
+  const awards = activityAwards(event);
   const paired = isPaired ? ' paired' : '';
   const eventDate = parseLocalDate(event.start_date_local);
   const isMissed = event._source === 'planned' && !event._sample && !isPaired
     && eventDate && dateKey(eventDate) < dateKey(new Date());
-  return `<div class="workout-card-wrap"><button class="workout-card ${kind} ${sourceClass} ${restrictedClass}${paired}" type="button" data-event-index="${index}"${canDrag ? ' draggable="true" title="Drag to another day or onto a completed activity to pair"' : ''} aria-label="${escapeHTML(showType)}: ${escapeHTML(name)}${isMissed ? ', not done' : ''}${awards.length ? ', ' + escapeHTML(awards.map(effortLabel).join(', ')) : ''}">
+  return `<div class="workout-card-wrap"><button class="workout-card ${kind} ${sourceClass} ${restrictedClass}${paired}" type="button" data-event-index="${index}"${canDrag ? ' draggable="true" title="Drag to another day or onto a completed activity to pair"' : ''} aria-label="${escapeHTML(showType)}: ${escapeHTML(name)}${isMissed ? ', not done' : ''}${awards.length ? ' · Awards: ' + escapeHTML(awards.map(effortLabel).join(', ')) : ''}">
     ${isMissed ? '<span class="missed-indicator">NOT DONE</span>' : ''}
     <span class="workout-type"><i class="sport-icon" aria-hidden="true">${sportIconMarkup(showType)}</i>${escapeHTML(showType)}</span>
     <span class="workout-title">${escapeHTML(name)}</span>
@@ -1062,6 +1218,7 @@ async function loadCalendar(credentials, { openOnError = false } = {}) {
     recordsRequest?.abort();
     recordsRequest = new AbortController();
     records.clear();
+    periodRecords.clear();
     notes = calendarEvents.filter(event => event.category === 'NOTE');
     events = [
       ...calendarEvents
@@ -1073,6 +1230,7 @@ async function loadCalendar(credentials, { openOnError = false } = {}) {
     saveCredentials(credentials);
     renderCalendar();
     verifyRecords(completedActivities, recordsRequest.signal);
+    calendarRecords = loadPeriodRecords(completedActivities, recordsRequest.signal);
     setLoading(false);
     setConnectionState(true, 'Intervals.icu');
     if (connectDialog.open) {
@@ -1355,6 +1513,7 @@ function openWorkout(event) {
     <h2 id="workout-dialog-title">${escapeHTML(title)}</h2>
     <div class="workout-detail-metrics">${metrics.map(([label, value]) => `<span>${label}<strong>${escapeHTML(value)}</strong></span>`).join('')}</div>
     ${awardsMarkup(event)}
+    ${canManageActivity ? thresholdUpdates(event).map(update => `<p class="threshold-update">${escapeHTML(update)}</p>`).join('') : ''}
     ${planComparison(event)}
     ${wellness}
     ${canAnalyze ? zoneMarkup(event) + '<section class="intervals-section"><h3>Intervals</h3><div class="interval-panel" role="status">Loading intervals…</div></section>' : ''}
@@ -1878,6 +2037,7 @@ document.querySelector('#disconnect-button').addEventListener('click', () => {
   targets = [];
   recordsRequest?.abort();
   records.clear();
+  periodRecords.clear();
   wellnessByDate = new Map();
   renderCalendar();
   setConnectionState(false, 'Sample calendar');

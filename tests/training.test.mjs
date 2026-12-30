@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { achievements, clockTime, compliance, complianceColor, effortLabel, recordComparison, weekProgress, zones } from '../training.js';
+import { achievements, clockTime, compliance, complianceColor, effortLabel, recordComparison, thresholdUpdates, weekProgress, zones } from '../training.js';
 
 test('paired compliance prefers Intervals.icu and respects ignored results', () => {
   const plan = { moving_time: 3600, icu_training_load: 60 };
@@ -49,12 +49,34 @@ test('power zones exclude overlapping sweet spot time and keep HR and pace indep
   assert.equal(clockTime(3605), '1:00:05');
 });
 
+test('threshold updates stay separate from records and label effort watts with their duration', () => {
+  const ftp = { type: 'FTP_UP', watts: 301, secs: 365, value: 250 };
+  const activity = { icu_ftp: 240, icu_achievements: [ftp, { type: 'LTHR_UP', value: 169 }] };
+  assert.deepEqual(achievements(activity), []);
+  assert.equal(effortLabel(ftp), '');
+  assert.deepEqual(thresholdUpdates(activity), [
+    'Estimated FTP increased after an effort of 301 W for 6:05', 'Threshold heart rate increased'
+  ]);
+  assert.equal(thresholdUpdates({ ...activity, icu_pm_ftp_watts: 289, icu_pm_ftp_secs: 600 })[0],
+    'Estimated FTP increased after an effort of 289 W for 10 min');
+});
+
+test('an incomplete effort never borrows a duration, generic value or FTP setting', () => {
+  const ftp = { type: 'FTP_UP', value: 301, message: 'FTP up · 301 W' };
+  for (const fields of [{}, { secs: 300 }, { watts: 301 }, { watts: 301, secs: -1 }]) {
+    assert.deepEqual(thresholdUpdates({
+      icu_ftp: 240, icu_pm_ftp_secs: 420, icu_achievements: [{ ...ftp, ...fields }]
+    }), ['Estimated FTP increased']);
+  }
+  assert.deepEqual(thresholdUpdates({ icu_pm_ftp_watts: 301, icu_pm_ftp_secs: 300 }), []);
+});
+
 test('only the winning activity gets gold for a strictly better matching curve point', () => {
   const award = { type: 'BEST_POWER', watts: 285, secs: 1200 };
   const activity = { id: 'a', icu_achievements: [award, { type: 'FTP_UP' }, { type: 'LTHR_UP' }, {}] };
   const before = { secs: [1200], values: [275] };
   const through = { secs: [60, 1200], values: [450, 285], activity_id: ['b', 'a'] };
-  assert.equal(achievements(activity).length, 3);
+  assert.deepEqual(achievements(activity), [award]);
   assert.equal(effortLabel(award), '20 min · 285 W');
   assert.match(recordComparison(activity, award, before, through), /\+10 W/);
   assert.equal(recordComparison(activity, award, null, through), null);

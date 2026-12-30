@@ -73,8 +73,20 @@
         <h2 id="records-title">Personal bests</h2>
         <button class="dialog-close" aria-label="Close">×</button>
       </form>
-      <label class="builder-field">Achievement history<input type="month" id="records-month"></label>
-      <p>Gold marks a new all-time best verified against earlier days. Silver marks a season best from Intervals.icu.</p>
+      <fieldset id="records-period" aria-label="Record period">
+        <label><input type="radio" name="period" value="history" checked>History</label>
+        <label><input type="radio" name="period" value="rolling">Last 90 days</label>
+        <label><input type="radio" name="period" value="year">This year</label>
+      </fieldset>
+      <label class="builder-field">Month<input type="month" id="records-month"></label>
+      <label class="builder-field" hidden>Sport
+        <select id="records-sport">
+          <option value="Ride">Cycling</option>
+          <option value="Run">Running</option>
+          <option value="Swim">Swimming</option>
+        </select>
+      </label>
+      <p id="records-status"></p>
       <div id="records-list" aria-live="polite"></div>
     </dialog>
 

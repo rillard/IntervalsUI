@@ -20,7 +20,13 @@ Detailed activity streams are cached in this browser's local storage for up to 2
 
 ## Records and activity details
 
-Select **★ Records** to browse achievements by month. Activity cards highlight power and pace bests and increases in FTP or lactate threshold heart rate. Silver indicates a season best reported by Intervals.icu. Gold requires the activity to own the matching best on the curve through that day and improve on the previous day's historical curve. The previous result and improvement appear in the detail view. Comparisons use the available Intervals.icu history and local calendar days. Missing curves leave the season badge in place.
+Select **★ Records** and choose **Last 90 days** or **This year** to see current best efforts for cycling, running or swimming. The rolling period includes today and the previous 89 local calendar days. The calendar year starts on January 1. Neither depends on configured seasons.
+
+**History** shows when records were earned, by month. Calendar badges compare each effort with earlier results in its own 90-day window and calendar year. Cycling compares power over selected durations from 5 seconds to 60 minutes. Running and swimming compare times at standard distances, using the best effort of the day. First efforts establish a baseline and ties earn no new badge. A result that beats both benchmarks counts once. Open an activity to see the previous results and improvements.
+
+Green marks a year best, blue a 90-day best and silver an Intervals.icu season best. Gold requires a native achievement verified against the earlier all-time curve. All comparisons depend on available Intervals.icu data.
+
+Estimated FTP and threshold heart rate increases appear only in completed activity details and are excluded from record counts. When Intervals.icu supplies both watts and duration for the effort behind an estimated FTP increase, the app shows them together. It never uses effort power as your FTP.
 
 Open a completed activity to compare it with its paired plan and inspect its intervals and zone times. Power, heart rate and pace zones are independent. Sweet spot overlaps other power zones and is excluded from the total used to calculate percentages. The interval table loads on demand.
 
@@ -30,7 +36,7 @@ Open a completed activity to compare it with its paired plan and inspect its int
 
 Select **Weekly targets** in a connected calendar to set or edit one sport's goals for a Monday–Sunday week. Minutes, kilometres and TSS are saved as Intervals.icu target events. Progress bars show actual work only. Cycling totals include virtual rides.
 
-Run the calculation tests with `node --test tests/training.test.mjs` using a recent Node.js version. The browser app requires no build step.
+Run the calculation tests with `node --test tests/*.test.mjs` using a recent Node.js version. The browser app requires no build step.
 
 ## Daily and weekly notes
 

@@ -968,11 +968,11 @@ body { background: var(--calendar-canvas); }
 .award small { display: block; margin-top: 3px; font-size: 11px; }
 .award.gold { color: #724602; background: #ffedac; }
 .award.silver { color: #39516b; background: #e6ecf4; }
-.award.threshold { color: #694095; background: #f0e5fc; }
+.threshold-update { margin: 8px 0; color: var(--muted); font-size: 13px; }
 .workout-card .awards { position: relative; margin-top: 5px; font-size: 10px; }
 .workout-card .award { padding: 4px; }
 .workout-card .award b { display: block; }
-.workout-card .awards > small { position: absolute; right: 3px; top: 4px; }
+.workout-card .awards > small { justify-self: end; margin-top: -3px; }
 .plan-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; color: #465566; font-size: 10px; }
 .plan-line .paired-indicator { margin: 0; padding: 2px 4px; font-size: 10px; }
 .compliance { display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 4px; border-radius: 4px; }
@@ -1026,9 +1026,41 @@ body { background: var(--calendar-canvas); }
   .workout-card .award { padding: 2px; font-size: 8px; }
   .workout-card .award b { font-size: 0; margin: 0; }
   .workout-card .award b::before { font-size: 9px; content: '★'; }
-  .workout-card .awards > small { top: 1px; right: 1px; font-size: 8px; }
+  .workout-card .awards > small { font-size: 8px; }
   .plan-line > span:not(.compliance) { display: none; }
   .plan-line { margin-top: 2px; }
   .plan-line .compliance { font-size: 8px; padding: 2px; }
   .insights-dialog input, .insights-dialog select { font-size: 16px; }
+}
+
+#records-dialog [hidden] { display: none; }
+#records-period {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  margin: 8px 0 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 9px;
+  background: #edf2f4;
+}
+#records-period label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 36px;
+  border-radius: 6px;
+  color: #435668;
+  font-weight: 600;
+  cursor: pointer;
+}
+#records-period input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#records-period label:has(:checked) { background: white; color: #21644c; box-shadow: 0 1px 3px #1e3c4f22; }
+#records-period label:has(:focus-visible) { outline: 2px solid #2448e8; }
+#records-list .record-leader { grid-template-columns: 1fr auto; align-items: baseline; }
+.record-leader span { grid-column: 1 / -1; color: var(--muted); font-size: 11px; }
+.award.year { color: #15583f; background: #d7f3e5; }
+.award.rolling { color: #184a82; background: #dfedff; }
+@media (max-width: 600px) {
+  .workout-card .award.year b::before { content: 'YR'; }
+  .workout-card .award.rolling b::before { content: '90d'; }
 }
