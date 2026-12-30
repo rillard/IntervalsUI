@@ -17,3 +17,9 @@ The calendar starts with labeled sample workouts. Select **Connect Intervals.icu
 This browser key flow is intended for a personal app. A public, multi-user version should use OAuth with a server-side authorization-code exchange so no OAuth client secret is shipped to the browser.
 
 Detailed activity streams are cached in this browser's local storage for up to 24 hours (up to 8 activities) so reopening a session does not repeat the API request.
+
+## Copy a training week
+
+Select a week number and choose **Copy week**. Select the destination week number and choose **Paste week**. You can change months and paste the same week more than once. If the destination already has plans, the calendar asks before adding more.
+
+Each plan keeps its weekday and local start time. Synced plans are created in Intervals.icu and local plans stay in this browser. Paired workouts copy the original plan. Completed activities, wellness data and sample workouts are excluded.

@@ -35,6 +35,8 @@ let activeChartBlockDrag = null;
 let calendarDraggedEventId = null;
 let suppressCalendarClick = false;
 let calendarClipboard = null;
+let weekClipboard = null;
+let feedbackTimer;
 
 const CHART_GEOMETRY = { left: 42, right: 1615, top: 40, bottom: 184, width: 1573, height: 144 };
 const POWER_ZONES = [
@@ -297,6 +299,10 @@ function readLocalWorkouts() {
 }
 
 function saveCredentials(credentials) {
+  if (apiCredentials?.athleteId !== credentials?.athleteId || apiCredentials?.apiKey !== credentials?.apiKey) {
+    calendarClipboard = null;
+    weekClipboard = null;
+  }
   apiCredentials = credentials;
   try {
     if (credentials) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(credentials));
@@ -674,7 +680,14 @@ function renderCalendar() {
     const weekEvents = week.flatMap(date => grouped.get(dateKey(date)) ?? []);
     const weekNumber = getISOWeekNumber(weekStart);
     return `<section class="week-row${week.some(date => dateKey(date) === todayKey) ? ' is-current' : ''}" aria-label="Week ${weekNumber}, ${escapeHTML(new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(weekStart))} to ${escapeHTML(new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(weekEnd))}">
-      <span class="week-number" aria-label="Week ${weekNumber}">${weekNumber}</span><div class="week-days" role="row">${daysMarkup}</div>${summaryMarkup(week, weekEvents)}
+      <div class="week-number" data-week-start="${dateKey(weekStart)}">
+        <button type="button" class="week-menu-button" data-week-menu aria-label="Actions for week ${weekNumber}" title="Week ${weekNumber} actions" aria-haspopup="menu" aria-expanded="false">${weekNumber}</button>
+        <div class="day-menu-popover" role="menu" aria-label="Week ${weekNumber}" hidden>
+          <button type="button" role="menuitem" data-week-action="copy"${plansForWeek(weekStart).length ? '' : ' disabled'}>Copy week</button>
+          <button type="button" role="menuitem" data-week-action="paste"${weekClipboard ? '' : ' disabled'}>Paste week${weekClipboard ? ` · ${workoutCount(weekClipboard.length)}` : ''}</button>
+        </div>
+      </div>
+      <div class="week-days" role="row">${daysMarkup}</div>${summaryMarkup(week, weekEvents)}
     </section>`;
   }).join('');
   weeksRoot.dataset.events = JSON.stringify(flatEvents);
@@ -695,6 +708,8 @@ function setConnectionState(connected, label = '') {
 }
 
 function setLoading(loading, label = '') {
+  // The old month is still visible until the new athlete or date range loads.
+  weeksRoot.inert = loading;
   syncStatus.classList.toggle('loading', loading);
   if (loading) syncText.textContent = label || 'Loading calendar…';
   else if (apiCredentials) {
@@ -764,6 +779,7 @@ async function loadCalendar(credentials, { openOnError = false } = {}) {
     wellnessByDate = new Map(wellnessRecords.filter(record => record?.id).map(record => [String(record.id), record]));
     saveCredentials(credentials);
     renderCalendar();
+    setLoading(false);
     setConnectionState(true, 'Intervals.icu');
     if (connectDialog.open) {
       formMessage.textContent = `Connected. Loaded ${events.length} calendar entr${events.length === 1 ? 'y' : 'ies'}.`;
@@ -1396,6 +1412,7 @@ document.querySelector('#close-dialog').addEventListener('click', () => connectD
 document.querySelector('#disconnect-button').addEventListener('click', () => {
   requestSequence += 1;
   saveCredentials(null);
+  setLoading(false);
   events = sampleEvents();
   wellnessByDate = new Map();
   renderCalendar();
@@ -1429,34 +1446,75 @@ function dayItems(dayKey) {
   return [...events.filter(item => (item._source === 'planned' || item._source === 'activity') && !item._sample && belongsToDay(item)), ...localWorkouts.filter(belongsToDay)];
 }
 
-function closeDayMenus() {
+// Read the original plans even when the calendar shows a paired activity in their place.
+function plansForWeek(monday) {
+  const start = dateKey(monday);
+  const end = dateKey(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6));
+  return [...events, ...localWorkouts].filter(item => {
+    const day = item.start_date_local?.slice(0, 10);
+    return day >= start && day <= end && !item._sample && (item._source === 'planned' || item._local);
+  });
+}
+
+function workoutCount(count) {
+  return `${count} workout${count === 1 ? '' : 's'}`;
+}
+
+function showClipboardFeedback(label) {
+  setConnectionState(Boolean(apiCredentials), label);
+  syncStatus.classList.add('clipboard-feedback');
+  clearTimeout(feedbackTimer);
+  feedbackTimer = setTimeout(() => syncStatus.classList.remove('clipboard-feedback'), 4000);
+}
+
+async function handleWeekAction(action, weekStart) {
+  const monday = parseLocalDate(weekStart);
+  const plans = plansForWeek(monday);
+  if (action === 'copy' && plans.length) {
+    weekClipboard = plans.map(item => ({
+      event: { ...item },
+      offset: (parseLocalDate(item.start_date_local).getDay() + 6) % 7
+    }));
+    renderCalendar();
+    showClipboardFeedback(`Week ${getISOWeekNumber(monday)} · ${workoutCount(plans.length)} copied`);
+  } else if (action === 'paste' && weekClipboard) {
+    if (!plans.length || window.confirm(`The week starting ${weekStart} already has ${workoutCount(plans.length)}. Add ${workoutCount(weekClipboard.length)} and keep the existing plans?`)) {
+      await pasteWorkouts(weekStart, weekClipboard);
+    }
+  }
+  weeksRoot.querySelector(`[data-week-start="${weekStart}"] [data-week-menu]`)?.focus({ preventScroll: true });
+}
+
+const menuTrigger = '[data-day-menu], [data-week-menu]';
+
+function closeCalendarMenus() {
   weeksRoot.querySelectorAll('.day-menu-popover:not([hidden])').forEach(menu => {
     menu.hidden = true;
-    menu.parentElement.querySelector('[data-day-menu]')?.setAttribute('aria-expanded', 'false');
+    menu.parentElement.querySelector(menuTrigger)?.setAttribute('aria-expanded', 'false');
   });
 }
 
 document.addEventListener('click', event => {
-  if (!event.target.closest('.day-cell')) closeDayMenus();
+  if (!event.target.closest('.day-cell, .week-number')) closeCalendarMenus();
 });
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   const openMenu = weeksRoot.querySelector('.day-menu-popover:not([hidden])');
   if (!openMenu) return;
-  const trigger = openMenu.parentElement.querySelector('[data-day-menu]');
-  closeDayMenus();
+  const trigger = openMenu.parentElement.querySelector(menuTrigger);
+  closeCalendarMenus();
   trigger?.focus();
 });
 
 function copyDayWorkouts(dayKey, cut = false) {
   const selected = dayItems(dayKey).filter(item => item._source === 'planned' || item._local);
-  calendarClipboard = selected.map(item => ({ source: item._local ? 'local' : 'planned', event: { ...item } }));
+  calendarClipboard = selected.map(item => ({ event: { ...item }, offset: 0 }));
   if (cut) {
     cutDayWorkouts(selected);
     return;
   }
   renderCalendar();
-  setConnectionState(Boolean(apiCredentials), `${selected.length} workout${selected.length === 1 ? '' : 's'} copied`);
+  showClipboardFeedback(`${workoutCount(selected.length)} copied`);
 }
 
 async function cutDayWorkouts(selected) {
@@ -1474,45 +1532,56 @@ async function cutDayWorkouts(selected) {
   setConnectionState(Boolean(apiCredentials), failed ? `Cut ${removed.size}; ${failed} could not be removed` : `${removed.size} workout${removed.size === 1 ? '' : 's'} cut`);
 }
 
-async function pasteDayWorkouts(dayKey) {
-  if (!calendarClipboard?.length) return;
+async function pasteWorkouts(startKey, clipboard) {
+  if (!clipboard?.length || weeksRoot.inert) return;
+  const start = parseLocalDate(startKey);
   const athlete = encodeURIComponent(apiCredentials?.athleteId || '0');
   const pasted = [];
+  const header = document.querySelector('.app-header');
+  // Keep the destination and current athlete fixed until the batch finishes.
+  header.inert = true;
+  weeksRoot.inert = true;
+  let failure = '';
   try {
-    for (const entry of calendarClipboard) {
-      if (entry.source === 'local') {
-        pasted.push({ ...entry.event, id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, start_date_local: `${dayKey}T00:00:00`, _local: true, _source: 'planned' });
+    for (const { event: source, offset } of clipboard) {
+      const target = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset);
+      const startLocal = dateKey(target) + (source.start_date_local.slice(10) || 'T00:00:00');
+      if (source._local) {
+        pasted.push({ ...source, id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, start_date_local: startLocal, _local: true, _source: 'planned' });
         continue;
       }
       if (!apiCredentials) throw new Error('Connect Intervals.icu to paste synced workouts.');
-      const source = entry.event;
+      showClipboardFeedback(`Pasting ${pasted.length + 1} of ${clipboard.length}…`);
       const body = {
-        category: 'WORKOUT', start_date_local: `${dayKey}T00:00:00`, type: source.type,
+        category: 'WORKOUT', start_date_local: startLocal, type: source.type,
         name: source.name || source.type || 'Workout',
         ...(source.description ? { description: source.description } : {}),
-        ...(Number(source.moving_time) > 0 ? { moving_time: Number(source.moving_time) } : {}),
+        ...(Number(eventDuration(source)) > 0 ? { moving_time: Number(eventDuration(source)) } : {}),
         ...(Number(eventDistance(source)) > 0 ? { distance: Number(eventDistance(source)) } : {})
       };
       const response = await fetch(`${API_BASE}/athlete/${athlete}/events`, {
-        method: 'POST', headers: { Authorization: apiBasicAuth(apiCredentials.apiKey), Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store'
+        method: 'POST', headers: { Authorization: apiBasicAuth(apiCredentials.apiKey), Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store',
+        signal: AbortSignal.timeout(20000)
       });
       const responseText = await response.text();
-      if (!response.ok) throw new Error(`Intervals.icu could not paste “${body.name}” (${response.status})${responseText ? `: ${responseText.slice(0, 240)}` : ''}.`);
+      if (!response.ok) throw new Error(`Intervals.icu could not paste “${body.name}” (${response.status}).`);
       let created = body;
       try { const payload = JSON.parse(responseText); if (payload && !Array.isArray(payload)) created = { ...body, ...payload }; } catch { /* An empty success body is valid. */ }
       pasted.push({ ...created, _source: 'planned' });
     }
-    events.push(...pasted.filter(item => !item._local));
-    localWorkouts.push(...pasted.filter(item => item._local));
-    try { localStorage.setItem(LOCAL_WORKOUTS_KEY, JSON.stringify(localWorkouts)); } catch { /* Keep the current session visible. */ }
-    renderCalendar();
-    setConnectionState(Boolean(apiCredentials), `${pasted.length} workout${pasted.length === 1 ? '' : 's'} pasted`);
   } catch (error) {
-    events.push(...pasted.filter(item => !item._local));
-    localWorkouts.push(...pasted.filter(item => item._local));
-    renderCalendar();
-    syncText.textContent = error.message;
+    failure = error.message;
+  } finally {
+    header.inert = false;
+    weeksRoot.inert = false;
   }
+  events.push(...pasted.filter(item => !item._local));
+  localWorkouts.push(...pasted.filter(item => item._local));
+  try { localStorage.setItem(LOCAL_WORKOUTS_KEY, JSON.stringify(localWorkouts)); } catch { /* Keep the current session visible. */ }
+  renderCalendar();
+  const label = failure ? `${pasted.length} of ${clipboard.length} pasted` : `${workoutCount(pasted.length)} pasted`;
+  showClipboardFeedback(label);
+  if (failure) window.alert(`${label}. ${failure} Check the calendar before trying again to avoid duplicates.`);
 }
 
 async function deleteDayWorkouts(dayKey) {
@@ -1543,28 +1612,34 @@ weeksRoot.addEventListener('click', event => {
     suppressCalendarClick = false;
     return;
   }
-  const menuButton = event.target.closest('[data-day-menu]');
+  const menuButton = event.target.closest(menuTrigger);
   if (menuButton) {
     const menu = menuButton.parentElement.querySelector('.day-menu-popover');
     const opening = menu.hidden;
-    closeDayMenus();
+    closeCalendarMenus();
     menu.hidden = !opening;
     menuButton.setAttribute('aria-expanded', String(opening));
     if (opening) menu.querySelector('[role="menuitem"]:not(:disabled)')?.focus();
     return;
   }
+  const weekAction = event.target.closest('[data-week-action]');
+  if (weekAction) {
+    closeCalendarMenus();
+    handleWeekAction(weekAction.dataset.weekAction, weekAction.closest('[data-week-start]').dataset.weekStart);
+    return;
+  }
   const actionButton = event.target.closest('[data-day-action]');
   if (actionButton) {
     const { dayAction: action, dayKey } = actionButton.dataset;
-    closeDayMenus();
+    closeCalendarMenus();
     if (action === 'add') openWorkoutBuilder(dayKey);
     else if (action === 'copy') copyDayWorkouts(dayKey);
     else if (action === 'cut') copyDayWorkouts(dayKey, true);
-    else if (action === 'paste') pasteDayWorkouts(dayKey);
+    else if (action === 'paste') pasteWorkouts(dayKey, calendarClipboard);
     else if (action === 'delete') deleteDayWorkouts(dayKey);
     return;
   }
-  if (!event.target.closest('.day-menu-popover')) closeDayMenus();
+  if (!event.target.closest('.day-menu-popover')) closeCalendarMenus();
   const addButton = event.target.closest('[data-add-workout]');
   if (addButton) {
     openWorkoutBuilder(addButton.dataset.addWorkout);

@@ -769,9 +769,10 @@ body { background: var(--calendar-canvas); }
 }
 .week-row { grid-template-columns: 36px minmax(0, 1fr) 204px; overflow: visible; }
 .week-number {
+  position: relative;
   display: flex;
   justify-content: center;
-  padding-top: 13px;
+  align-items: flex-start;
   border-right: 1px solid var(--line);
   color: #829099;
   background: #f8fafb;
@@ -779,6 +780,30 @@ body { background: var(--calendar-canvas); }
   font-variant-numeric: tabular-nums;
 }
 .week-row.is-current .week-number { color: #2448e8; background: #f3f6ff; font-weight: 700; }
+.week-menu-button {
+  width: 100%;
+  min-height: 44px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.week-menu-button::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.week-menu-button:hover, .week-menu-button[aria-expanded="true"] { color: #315d47; background: #eaf2ed; }
+.week-number .day-menu-popover { top: 4px; right: auto; left: 100%; font-weight: 400; }
 
 @media (min-width: 601px) and (max-width: 860px) {
   .weekdays { min-width: 864px; grid-template-columns: 34px repeat(7, minmax(94px, 1fr)) 170px; }
@@ -793,7 +818,19 @@ body { background: var(--calendar-canvas); }
   .calendar-weeks { min-height: calc(100vh - 101px); min-height: calc(100dvh - 101px); gap: 0; grid-template-rows: repeat(var(--week-count, 6), auto); }
   .weekdays { min-width: 0; grid-template-columns: 30px repeat(7, minmax(0, 1fr)); }
   .week-row { min-height: 0; display: grid; grid-template-columns: 30px minmax(0, 1fr); overflow: visible; }
-  .week-number { justify-content: center; padding-top: 7px; font-size: 8px; }
+  .week-number { font-size: 10px; }
+  .sync-status.clipboard-feedback {
+    display: flex;
+    position: fixed;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 10px 16px;
+    border-radius: 8px;
+    background: #173b38;
+    color: #fff;
+    pointer-events: none;
+  }
   .week-days { width: 100%; height: auto; }
   .day-cell { overflow: visible; }
   .workout-list { max-height: none; overflow: visible; }
